@@ -6,6 +6,7 @@
 #include "Gateway.h"
 #include "Project.h"
 #include "Queue.h"
+#include "Settings.h"
 #include "Timeline.h"
 
 #include <QByteArray>
@@ -61,18 +62,32 @@ public:
     void stop();
     bool isMaster() const { return m_master; }
     void setLocalClockMs(qint64 ms) { m_localClockMs = ms; }
+    void setRoleLocked(bool master);
+    bool isRoleLocked() const { return m_roleLocked; }
+    bool listen(const QString &ip, quint16 port, QString *error = nullptr);
+    void stopListening();
+    bool isListening() const;
+    QString listenEndpoint() const;
+    void setPeerAddress(const QString &ip, quint16 port);
+    QString peerEndpoint() const;
+    qint64 peerClockMs() const { return m_peerClockMs; }
+    bool peerSeen() const { return !m_peerNodeId.isEmpty(); }
+    QString peerNodeId() const { return m_peerNodeId; }
 
     void onPeerHeartbeat(const QByteArray &line);
 
 signals:
     void roleChanged(bool isMaster);
     void heartbeatReady(const QByteArray &line);
+    void peerClockReceived(qint64 clockMs);
 
 private slots:
     void onTimeout();
+    void onReadyRead();
 
 private:
     void setMaster(bool master);
+    void sendHeartbeat();
 
     QTimer m_timer;
     QString m_nodeId = QStringLiteral("A");
@@ -83,6 +98,12 @@ private:
     int m_missed = 0;
     QString m_peerNodeId;
     int m_peerPriority = -1;
+    qint64 m_peerClockMs = 0;
+    bool m_roleLocked = false;
+    class QUdpSocket *m_rxSocket = nullptr;
+    class QUdpSocket *m_txSocket = nullptr;
+    QString m_peerIp;
+    quint16 m_peerPort = 0;
 };
 
 /**
@@ -95,6 +116,13 @@ public:
     ~ShowApplication() override;
 
     bool loadProject(const QString &path, QString *error = nullptr);
+
+    /** 程序级配置（热备模式与 UDP 监听）：启动时自动加载。 */
+    const ls::ShowSettings &settings() const { return m_settings; }
+    /** 应用热备设置：立即生效（启停 UDP 监听），配置由界面写入配置文件。 */
+    bool applyRedundancySettings(const RedundancySettings &settings, QString *error = nullptr);
+    /** 热备状态描述（界面显示）。 */
+    QString redundancyStatus() const;
     /**
      * 保存项目：每次保存都刷新项目的「更新时间」，
      * 「创建时间」在项目首次落盘时确定，之后不再变化。
@@ -186,6 +214,7 @@ private:
     void configureRedundancy();
 
     std::unique_ptr<Project> m_project;
+    ls::ShowSettings m_settings;
     ClockController m_clock;
     TimelineController m_timeline;
     std::vector<std::unique_ptr<QueueRuntime>> m_runtimes;

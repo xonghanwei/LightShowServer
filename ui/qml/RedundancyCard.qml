@@ -1,0 +1,328 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+/**
+ * 热备（主从机）卡片：放在项目卡片上方，直接编辑并即时生效。
+ * 参数写在程序配置文件里（与具体项目无关），下次启动按同样的模式与监听地址进入。
+ */
+Rectangle {
+    id: root
+    objectName: "redundancyCard"
+    property var controller: null
+    /** 顶部一行显示的当前时间（由主窗口的定时器刷新）。 */
+    property string wallClockText: ""
+    /** 顶部一行显示的错误提示。 */
+    property string errorText: ""
+
+    // 卡片高度由内容决定：列布局算出两行表单的实际高度。
+    implicitHeight: column.implicitHeight + 8
+    Layout.preferredHeight: implicitHeight
+    Layout.minimumHeight: implicitHeight
+    radius: 4
+    color: "#FFFFFF"
+    border.color: "#E0E0E0"
+
+    // 表单值：与后端配置一一对应，改动后由 apply() 提交。
+    property bool enabledValue: false
+    property string modeValue: "master"
+    property string nodeIdValue: "A"
+    property int priorityValue: 1
+    property string listenIpValue: "0.0.0.0"
+    property int listenPortValue: 19010
+    property string peerIpValue: "127.0.0.1"
+    property int peerPortValue: 19010
+    // 回填标记：读配置时不触发提交，避免刚打开就重写文件。
+    // 初值为 true：组件创建期间 SpinBox 会把 value 重置为 from，
+    // 那次回调不能当成用户改动把默认值写回配置文件。
+    property bool loading: true
+
+    /** 从后端读回当前配置，填进表单。 */
+    function loadValues() {
+        if (!root.controller) {
+            root.loading = false
+            return
+        }
+        const settings = root.controller.redundancySettings()
+        root.loading = true
+        root.enabledValue = settings.enabled !== undefined ? settings.enabled : false
+        root.modeValue = settings.mode === "slave" ? "slave" : "master"
+        root.nodeIdValue = settings.nodeId !== undefined ? settings.nodeId : "A"
+        root.priorityValue = settings.priority !== undefined ? settings.priority : 1
+        root.listenIpValue = settings.listenIp !== undefined ? settings.listenIp : "0.0.0.0"
+        root.listenPortValue = settings.listenPort !== undefined ? settings.listenPort : 19010
+        root.peerIpValue = settings.peerIp !== undefined ? settings.peerIp : "127.0.0.1"
+        root.peerPortValue = settings.peerPort !== undefined ? settings.peerPort : 19010
+
+        // 属性 → 控件只在这里发生；控件 → 属性靠各自的 onXxx 回调。
+        enabledCheck.checked = root.enabledValue
+        masterRadio.checked = root.modeValue !== "slave"
+        slaveRadio.checked = root.modeValue === "slave"
+        nodeIdField.text = root.nodeIdValue
+        prioritySpin.value = root.priorityValue
+        listenIpField.text = root.listenIpValue
+        listenPortSpin.value = root.listenPortValue
+        peerIpField.text = root.peerIpValue
+        peerPortSpin.value = root.peerPortValue
+        // 复位放到下一轮事件循环：SpinBox 钳制触发的回调也在这一轮里。
+        Qt.callLater(function () { root.loading = false })
+    }
+    /** 整份提交：后端校验、应用并写回程序配置文件。 */
+    function apply() {
+        if (!root.controller || root.loading)
+            return false
+        // 以控件当前值为准：单选、复选与数值框的改动都要一起生效。
+        root.modeValue = slaveRadio.checked ? "slave" : "master"
+        root.enabledValue = enabledCheck.checked
+        root.nodeIdValue = nodeIdField.text
+        root.priorityValue = prioritySpin.value
+        root.listenIpValue = listenIpField.text
+        root.listenPortValue = listenPortSpin.value
+        root.peerIpValue = peerIpField.text
+        root.peerPortValue = peerPortSpin.value
+
+        const changes = {
+            "enabled": root.enabledValue,
+            "mode": root.modeValue,
+            "nodeId": root.nodeIdValue,
+            "priority": root.priorityValue,
+            "listenIp": root.listenIpValue,
+            "listenPort": root.listenPortValue,
+            "peerIp": root.peerIpValue,
+            "peerPort": root.peerPortValue
+        }
+        const ok = root.controller.setRedundancySettings(changes)
+        // 提交失败时（端口被占用等）把表单恢复成后端的实际状态。
+        if (!ok)
+            root.loadValues()
+        return ok
+    }
+
+// 组件全部创建完成后再回填：SpinBox 的 from/to 此时才生效，
+    // 否则赋过去的端口会被默认边界钳成 1。
+    Component.onCompleted: Qt.callLater(root.loadValues)
+    // 卡片内容：标题行 + 表单区。列布局按内容算出卡片高度。
+    ColumnLayout {
+        id: column
+        anchors.fill: parent
+        anchors.margins: 4
+        spacing: 4
+
+        // 顶部一行：标题、状态、错误提示与当前时间。
+        Rectangle {
+            id: header
+            Layout.fillWidth: true
+            Layout.preferredHeight: 22
+            color: "#F7F7F7"
+            radius: 4
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: "#E0E0E0"
+            }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 6
+                Text { text: qsTr("主从机热备"); font.bold: true; color: "#222222"; font.pixelSize: 11 }
+                Text {
+                    objectName: "redundancyStatusText"
+                    text: root.controller ? root.controller.redundancyStatus : ""
+                    color: "#1565C0"
+                    font.pixelSize: 10
+                }
+                Item { Layout.fillWidth: true }
+                Text {
+                    objectName: "redundancyErrorText"
+                    text: root.errorText
+                    color: "#C62828"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 260
+                }
+                Text {
+                    objectName: "wallClockText"
+                    text: root.wallClockText
+                    font.pixelSize: 10
+                }
+            }
+        }
+
+        // 表单区：启用开关 + 主机从机 + 节点与监听参数。
+        GridLayout {
+            id: body
+            objectName: "redundancyBody"
+            Layout.fillWidth: true
+            columns: 7
+            columnSpacing: 6
+            rowSpacing: 4
+
+            CheckBox {
+                id: enabledCheck
+                objectName: "redundancyEnabledCheck"
+                text: qsTr("启用热备")
+                font.pixelSize: 10
+                implicitHeight: 18
+                Layout.column: 0
+                // 用 checkedChanged 而不是 toggled：程序化改 checked 时它一定触发。
+                onCheckedChanged: {
+                    if (root.loading)
+                        return
+                    root.enabledValue = checked
+                    root.apply()
+                }
+            }
+
+            // 两个单选按钮同属一个 RowLayout：互斥由 RadioButton 自动处理。
+            RowLayout {
+                spacing: 8
+                Layout.column: 1
+                Layout.columnSpan: 2
+                RadioButton {
+                    id: masterRadio
+                    objectName: "redundancyMasterRadio"
+                    text: qsTr("主机")
+                    font.pixelSize: 10
+                    implicitHeight: 18
+                    onCheckedChanged: {
+                        if (root.loading || !checked)
+                            return
+                        root.modeValue = "master"
+                        root.apply()
+                    }
+                }
+                RadioButton {
+                    id: slaveRadio
+                    objectName: "redundancySlaveRadio"
+                    text: qsTr("从机")
+                    font.pixelSize: 10
+                    implicitHeight: 18
+                    onCheckedChanged: {
+                        if (root.loading || !checked)
+                            return
+                        root.modeValue = "slave"
+                        root.apply()
+                    }
+                }
+            }
+
+            Text { text: qsTr("节点"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 3 }
+            TextField {
+                id: nodeIdField
+                objectName: "redundancyNodeIdField"
+                Layout.preferredWidth: 56
+                font.pixelSize: 10
+                implicitHeight: 18
+                padding: 2
+                selectByMouse: true
+                Layout.column: 4
+                onTextChanged: root.nodeIdValue = text
+                // onTextEdited 只在用户输入时触发：程序化回填不会误提交。
+                onTextEdited: root.apply()
+            }
+
+            Text { text: qsTr("优先级"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 5 }
+            SpinBox {
+                id: prioritySpin
+                objectName: "redundancyPrioritySpin"
+                Layout.preferredWidth: 66
+                font.pixelSize: 10
+                from: 1
+                to: 99
+                editable: true
+                implicitHeight: 18
+                Layout.column: 6
+                // 用 onValueModified：只有用户真的改了数值才提交，
+                // 程序化回填与组件初始化不会误写配置文件。
+                onValueModified: {
+                    root.priorityValue = value
+                    root.apply()
+                }
+            }
+
+            Text { text: qsTr("监听 IP"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 0; Layout.row: 1 }
+            TextField {
+                id: listenIpField
+                objectName: "redundancyListenIpField"
+                Layout.preferredWidth: 110
+                font.pixelSize: 10
+                implicitHeight: 18
+                padding: 2
+                selectByMouse: true
+                Layout.column: 1
+                Layout.columnSpan: 2
+                Layout.row: 1
+                // IP 要等输入完成才提交：边打边提交会把半截地址当成非法地址。
+                onTextChanged: root.listenIpValue = text
+                onTextEdited: root.apply()
+            }
+
+            Text { text: qsTr("端口"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 3; Layout.row: 1 }
+            SpinBox {
+                id: listenPortSpin
+                objectName: "redundancyListenPortSpin"
+                Layout.preferredWidth: 76
+                font.pixelSize: 10
+                from: 1
+                to: 65535
+                editable: true
+                implicitHeight: 18
+                Layout.column: 4
+                Layout.row: 1
+                onValueModified: {
+                    root.listenPortValue = value
+                    root.apply()
+                }
+            }
+
+            Text { text: qsTr("对端 IP"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 5; Layout.row: 1 }
+            TextField {
+                id: peerIpField
+                objectName: "redundancyPeerIpField"
+                Layout.preferredWidth: 110
+                font.pixelSize: 10
+                implicitHeight: 18
+                padding: 2
+                selectByMouse: true
+                Layout.column: 6
+                Layout.row: 1
+                onTextChanged: root.peerIpValue = text
+                onTextEdited: root.apply()
+            }
+
+            Text { text: qsTr("端口"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 0; Layout.row: 2 }
+            SpinBox {
+                id: peerPortSpin
+                objectName: "redundancyPeerPortSpin"
+                Layout.preferredWidth: 76
+                font.pixelSize: 10
+                from: 1
+                to: 65535
+                editable: true
+                implicitHeight: 18
+                Layout.column: 1
+                Layout.row: 2
+                onValueModified: {
+                    root.peerPortValue = value
+                    root.apply()
+                }
+            }
+
+            Text {
+                objectName: "redundancyConfigPathText"
+                text: root.controller
+                      ? qsTr("配置文件: ") + root.controller.redundancyConfigPath()
+                      : ""
+                color: "#8C8C8C"
+                font.pixelSize: 10
+                elide: Text.ElideMiddle
+                Layout.column: 2
+                Layout.columnSpan: 5
+                Layout.row: 2
+                Layout.fillWidth: true
+            }
+        }
+    }
+}

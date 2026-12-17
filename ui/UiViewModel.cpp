@@ -1,6 +1,7 @@
 #include "UiViewModel.h"
 
 #include "lightshow/Registry.h"
+#include "lightshow/Settings.h"
 #include "lightshow/Timeline.h"
 
 #include <QCoreApplication>
@@ -96,6 +97,9 @@ UiViewModel::UiViewModel(QObject *parent)
     m_refreshTimer.start();
     loadDefaultDirectory();
     refreshAll();
+    // 热备在核心构造时已按配置文件启动：这里补一条日志，方便现场确认状态。
+    if (m_app.settings().redundancy.enabled)
+        onCoreLog(1, QStringLiteral("热备已启动: ") + m_app.redundancyStatus());
 }
 
 QString UiViewModel::projectName() const
@@ -736,6 +740,70 @@ bool UiViewModel::setProjectProperties(const QVariantMap &changes)
     // 通知界面：项目卡片的属性行立刻按新值刷新。
     refreshProjectInfo();
     return true;
+}
+
+QVariantMap UiViewModel::redundancySettings() const
+{
+    // 热备参数来自程序配置文件：与具体项目无关，一台机器一份。
+    const ls::RedundancySettings &settings = m_app.settings().redundancy;
+    QVariantMap map;
+    map.insert(QStringLiteral("enabled"), settings.enabled);
+    map.insert(QStringLiteral("mode"), settings.mode);
+    map.insert(QStringLiteral("nodeId"), settings.nodeId);
+    map.insert(QStringLiteral("priority"), settings.priority);
+    map.insert(QStringLiteral("listenIp"), settings.listenIp);
+    map.insert(QStringLiteral("listenPort"), static_cast<int>(settings.listenPort));
+    map.insert(QStringLiteral("peerIp"), settings.peerIp);
+    map.insert(QStringLiteral("peerPort"), static_cast<int>(settings.peerPort));
+    map.insert(QStringLiteral("configPath"), m_app.settings().filePath);
+    return map;
+}
+
+bool UiViewModel::setRedundancySettings(const QVariantMap &changes)
+{
+    ls::RedundancySettings settings = m_app.settings().redundancy;
+    settings.enabled = changes.value(QStringLiteral("enabled"), settings.enabled).toBool();
+    const QString mode = changes.value(QStringLiteral("mode"), settings.mode).toString();
+    settings.mode = (mode == QStringLiteral("slave")) ? QStringLiteral("slave")
+                                                     : QStringLiteral("master");
+    const QString nodeId = changes.value(QStringLiteral("nodeId"), settings.nodeId)
+                                .toString().trimmed();
+    if (!nodeId.isEmpty())
+        settings.nodeId = nodeId;
+    settings.priority = qBound(1, changes.value(QStringLiteral("priority"), settings.priority).toInt(), 99);
+    settings.listenIp = changes.value(QStringLiteral("listenIp"), settings.listenIp)
+                            .toString().trimmed();
+    settings.listenPort = static_cast<quint16>(
+        qBound(1, changes.value(QStringLiteral("listenPort"), int(settings.listenPort)).toInt(), 65535));
+    settings.peerIp = changes.value(QStringLiteral("peerIp"), settings.peerIp)
+                          .toString().trimmed();
+    settings.peerPort = static_cast<quint16>(
+        qBound(1, changes.value(QStringLiteral("peerPort"), int(settings.peerPort)).toInt(), 65535));
+
+    QString error;
+    if (!m_app.applyRedundancySettings(settings, &error)) {
+        setError(error);
+        return false;
+    }
+    // 写入程序配置文件：下次启动按同样的模式与监听地址进入。
+    ls::ShowSettings saved = m_app.settings();
+    saved.redundancy = settings;
+    if (!saved.save(QString(), &error)) {
+        setError(error);
+        return false;
+    }
+    emit statusChanged();
+    return true;
+}
+
+QString UiViewModel::redundancyStatus() const
+{
+    return m_app.redundancyStatus();
+}
+
+QString UiViewModel::redundancyConfigPath() const
+{
+    return m_app.settings().filePath;
 }
 
 QVariantList UiViewModel::gatewayConfigs() const

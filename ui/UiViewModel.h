@@ -122,6 +122,15 @@ public:
     Q_INVOKABLE QVariantList gatewayConfigs() const;
     Q_INVOKABLE bool applyGatewayConfigs(const QVariantList &gateways);
 
+    /** 热备设置（程序级配置，与项目无关）：模式、UDP 监听地址与端口。 */
+    Q_INVOKABLE QVariantMap redundancySettings() const;
+    Q_INVOKABLE bool setRedundancySettings(const QVariantMap &settings);
+    /** 热备当前状态描述（界面显示）。 */
+    Q_PROPERTY(QString redundancyStatus READ redundancyStatus NOTIFY statusChanged)
+    QString redundancyStatus() const;
+    /** 热备配置文件路径（界面显示，方便现场找到配置文件）。 */
+    Q_INVOKABLE QString redundancyConfigPath() const;
+
     /** 队列使能状态：未使能的队列不触发事件。 */
     Q_INVOKABLE bool setQueueEnabled(const QString &queueId, bool enabled);
     /** 队列名称（队列卡片左侧的编辑框）。 */

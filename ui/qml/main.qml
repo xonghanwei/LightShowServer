@@ -121,6 +121,7 @@ ApplicationWindow {
         onActivated: function () { window.saveCurrentProject() }
     }
 
+    // 菜单栏：保持纯菜单，不放其他内容。
     menuBar: MenuBar {
         Menu {
             title: qsTr("文件")
@@ -160,52 +161,29 @@ ApplicationWindow {
         Menu {
             title: qsTr("事件")
             MenuItem {
+                objectName: "addEventMenuItem"
                 text: qsTr("新增事件到首个队列")
                 enabled: vm && !vm.running
                 onTriggered: function () { window.addFirstEvent() }
             }
             MenuItem {
+                objectName: "eventPaletteMenuItem"
                 text: qsTr("事件卡片库")
                 onTriggered: function () { paletteWindow.toggleVisible() }
             }
         }
         Menu {
             title: qsTr("日志")
-            MenuItem { text: qsTr("运行日志"); onTriggered: function () { logWindow.show() } }
-        }
-    }
-
-    header: ToolBar {
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 4
-            Button {
-                objectName: "addEventButton"
-                text: qsTr("新增事件")
-                enabled: vm && !vm.running
-                onClicked: function () { window.addFirstEvent() }
-            }
-            Button {
-                objectName: "eventPaletteButton"
-                text: qsTr("事件卡片")
-                onClicked: function () { paletteWindow.toggleVisible() }
-            }
-            Button {
-                objectName: "logButton"
-                text: qsTr("日志")
-                onClicked: function () { logWindow.show() }
-            }
-            Item { Layout.fillWidth: true }
-            Text {
-                text: vm ? vm.status : ""
-                color: "#1565C0"
-                font.bold: true
+            MenuItem {
+                objectName: "logMenuItem"
+                text: qsTr("运行日志")
+                onTriggered: function () { logWindow.show() }
             }
         }
     }
 
     // 中间内容大卡片容器：把项目卡片、时间轴卡片、队列与事件卡片都装进去。
-    // 底部状态栏（footer）与菜单栏（menuBar）仍保持在容器之外。
+    // 顶部工具条（menuBar）保持在容器之外。
     Rectangle {
         id: contentCard
         objectName: "contentCard"
@@ -221,6 +199,16 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.margins: 10
             spacing: 8
+
+            // 主从机热备卡片：放在项目卡片上方，参数写入程序配置文件。
+            RedundancyCard {
+                id: redundancyCard
+                objectName: "redundancyCard"
+                Layout.fillWidth: true
+                controller: vm
+                wallClockText: window.wallClockText
+                errorText: vm && vm.lastError ? qsTr("错误: ") + vm.lastError : ""
+            }
 
             ProjectCard {
                 Layout.fillWidth: true
@@ -263,17 +251,6 @@ ApplicationWindow {
                     queuePropertiesDialog: queuePropsWindow
                 }
             }
-        }
-    }
-
-    footer: ToolBar {
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 4
-            Text { text: vm ? vm.projectName : "" }
-            Item { Layout.fillWidth: true }
-            Text { text: vm && vm.lastError ? qsTr("错误: ") + vm.lastError : ""; color: "#C62828" }
-            Text { text: window.wallClockText }
         }
     }
 

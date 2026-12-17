@@ -10,10 +10,12 @@
 #include "lightshow/Queue.h"
 #include "lightshow/Timeline.h"
 #include "lightshow/Registry.h"
+#include "lightshow/Settings.h"
 
 #include <QtTest>
 #include <QFile>
 #include <QSet>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 class TestCore : public QObject
@@ -52,6 +54,9 @@ private slots:
     void projectTimestampsOnSave();
     void closeProject();
     void redundancyElection();
+    void redundancyUdpExchange();
+    void showSettingsRoundTrip();
+    void showApplicationStartsListeningFromSettings();
 
 private:
     static QString writeTempProject(QTemporaryDir &dir);
@@ -1842,6 +1847,116 @@ void TestCore::redundancyElection()
 
     peer.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":1,\"clockMs\":200}");
     QVERIFY(peer.isMaster()); // 对端重启后优先级回落，本机升主
+}
+
+/** UDP 心跳真的能从一个节点发到另一个节点，并被对端解析。 */
+void TestCore::redundancyUdpExchange()
+{
+    // 用高位临时端口，避免与现场实际使用的 19010 冲突。
+    ls::RedundancyPeer sender;
+    ls::RedundancyPeer receiver;
+
+    QString error;
+    QVERIFY2(receiver.listen(QStringLiteral("127.0.0.1"), 39451, &error), qPrintable(error));
+    QVERIFY(receiver.isListening());
+    QVERIFY(receiver.listenEndpoint().contains(QStringLiteral("39451")));
+
+    sender.configure(QStringLiteral("B"), 2, QStringLiteral("127.0.0.1:39451"));
+    sender.setPeerAddress(QStringLiteral("127.0.0.1"), 39451);
+    sender.setRoleLocked(true); // 角色锁定：只发心跳，不参与选举
+    sender.setLocalClockMs(12345);
+
+    QSignalSpy clockSpy(&receiver, &ls::RedundancyPeer::peerClockReceived);
+    QVERIFY(clockSpy.isValid());
+
+    // 启动即发一次心跳：走真实 UDP 套接字，接收端应当收到并解析。
+    QVERIFY(receiver.peerNodeId().isEmpty());
+    sender.start();
+    QTRY_VERIFY_WITH_TIMEOUT(!receiver.peerNodeId().isEmpty(), 3000);
+    QCOMPARE(receiver.peerNodeId(), QStringLiteral("B"));
+    QCOMPARE(receiver.peerClockMs(), qint64(12345));
+    QVERIFY(receiver.peerSeen());
+    QVERIFY(clockSpy.count() >= 1);
+
+    sender.stop();
+
+    // 端点显示：接收端能报出自己的监听地址，发送端能报出对端地址。
+    QCOMPARE(sender.peerEndpoint(), QStringLiteral("127.0.0.1:39451"));
+
+    // 非法监听地址要报错，而不是静默失败。
+    ls::RedundancyPeer bad;
+    QVERIFY(!bad.listen(QStringLiteral("不是地址"), 39453, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+/** 程序配置文件：写入后能读回，主机/从机模式与 UDP 监听参数都要保留。 */
+void TestCore::showSettingsRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("slave");
+    settings.redundancy.nodeId = QStringLiteral("B");
+    settings.redundancy.priority = 7;
+    settings.redundancy.listenIp = QStringLiteral("192.168.1.20");
+    settings.redundancy.listenPort = 19011;
+    settings.redundancy.peerIp = QStringLiteral("192.168.1.10");
+    settings.redundancy.peerPort = 19012;
+
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+    QVERIFY(QFile::exists(path));
+
+    const ls::ShowSettings loaded = ls::ShowSettings::load(path, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(loaded.redundancy.enabled);
+    QCOMPARE(loaded.redundancy.mode, QStringLiteral("slave"));
+    QVERIFY(!loaded.redundancy.isMaster());
+    QCOMPARE(loaded.redundancy.nodeId, QStringLiteral("B"));
+    QCOMPARE(loaded.redundancy.priority, 7);
+    QCOMPARE(loaded.redundancy.listenIp, QStringLiteral("192.168.1.20"));
+    QCOMPARE(loaded.redundancy.listenPort, quint16(19011));
+    QCOMPARE(loaded.redundancy.peerIp, QStringLiteral("192.168.1.10"));
+    QCOMPARE(loaded.redundancy.peerPort, quint16(19012));
+
+    // 文件不存在时返回默认配置（热备关闭）。
+    const ls::ShowSettings missing = ls::ShowSettings::load(dir.path() + QStringLiteral("/none.json"));
+    QVERIFY(!missing.redundancy.enabled);
+    QCOMPARE(missing.redundancy.mode, QStringLiteral("master"));
+}
+
+/** 程序启动即按配置文件进入 UDP 监听：主机模式与端口都要生效。 */
+void TestCore::showApplicationStartsListeningFromSettings()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("master");
+    settings.redundancy.nodeId = QStringLiteral("A");
+    settings.redundancy.listenIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.listenPort = 39452;
+    settings.redundancy.peerIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.peerPort = 39452;
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+
+    // 环境变量指定配置文件路径：模拟「上次退出时的配置」。
+    qputenv("LIGHTSHOW_SETTINGS_FILE", path.toUtf8());
+
+    ls::ShowApplication app;
+    QVERIFY(app.settings().redundancy.enabled);
+    QVERIFY(app.settings().redundancy.isMaster());
+    QVERIFY(app.redundancyStatus().contains(QStringLiteral("39452")));
+
+    qunsetenv("LIGHTSHOW_SETTINGS_FILE");
 }
 
 QTEST_MAIN(TestCore)

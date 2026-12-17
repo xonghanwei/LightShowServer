@@ -53,6 +53,9 @@ private slots:
     void queueEventContainerScrollAndZoom();
     void runningStateDisablesPropertyEditing();
     void projectSaveRefreshesUpdateTime();
+    void topBarHasClockAndNoHeaderFooter();
+    void redundancyDialogSettings();
+    void redundancyCardDoesNotOverwriteConfigOnStartup();
 
 private:
     QObject *findObject(const QString &objectName) const;
@@ -65,6 +68,7 @@ private:
 
     QScopedPointer<UiViewModel> m_viewModel;
     QScopedPointer<QQmlApplicationEngine> m_engine;
+    QScopedPointer<QTemporaryDir> m_settingsDir;   ///< 热备配置文件的临时目录
     QQuickWindow *m_window = nullptr;
     /** 运行期收集的 QML 警告（属性名写错会在弹窗前抛错中断，必须盯住）。 */
     QStringList m_qmlWarnings;
@@ -72,6 +76,12 @@ private:
 
 void TestUi::initTestCase()
 {
+    // 热备配置文件走临时目录：测试不污染程序目录下的 show-settings.json。
+    m_settingsDir.reset(new QTemporaryDir);
+    QVERIFY(m_settingsDir->isValid());
+    qputenv("LIGHTSHOW_SETTINGS_FILE",
+            QFile::encodeName(m_settingsDir->path() + QStringLiteral("/show-settings.json")));
+
     m_viewModel.reset(new UiViewModel);
     QVERIFY(m_viewModel->newProject(QStringLiteral("UI 测试项目")));
 
@@ -200,7 +210,9 @@ void TestUi::queueAndEventInteractions()
     QCOMPARE(m_viewModel->queues().first().toMap().value(QStringLiteral("typeId")).toString(),
              QStringLiteral("light"));
 
-    clickObject(QStringLiteral("addEventButton"));
+    // 顶部工具条已删除按钮，入口改为菜单项：直接调用窗口上的动作函数。
+    QVERIFY(QMetaObject::invokeMethod(m_window, "addFirstEvent"));
+    QTest::qWait(100);
     const QVariantList events = m_viewModel->queues().first().toMap()
                                     .value(QStringLiteral("events")).toList();
     QCOMPARE(events.size(), 1);
@@ -249,9 +261,13 @@ void TestUi::queueAndEventInteractions()
     QCOMPARE(edited.first().toMap().value(QStringLiteral("name")).toString(),
              QStringLiteral("UI 改名"));
 
-    clickObject(QStringLiteral("logButton"));
+    // 顶部工具条已删除按钮，入口改为菜单项：日志入口仍在。
+    QObject *logMenuItem = findObject(QStringLiteral("logMenuItem"));
+    QVERIFY(logMenuItem != nullptr);
     QObject *logWindow = findObject(QStringLiteral("logWindow"));
     QVERIFY(logWindow != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(logWindow, "show"));
+    QTest::qWait(100);
     QVERIFY(logWindow->property("visible").toBool());
 }
 
@@ -715,8 +731,8 @@ void TestUi::eventPaletteWindowAndScrollBar()
     QVERIFY2(scrollBar->x() >= flick->x() + flick->width(),
              "滚动条未位于队列视图右侧");
 
-    // 主界面提供打开事件卡片弹窗的按钮。
-    QVERIFY(findObject(QStringLiteral("eventPaletteButton")) != nullptr);
+    // 主界面提供打开事件卡片弹窗的菜单入口。
+    QVERIFY(findObject(QStringLiteral("eventPaletteMenuItem")) != nullptr);
 }
 
 void TestUi::queuePanelRedesign()
@@ -2451,10 +2467,10 @@ void TestUi::runningStateDisablesPropertyEditing()
     QVERIFY(deleteQueueButton != nullptr);
     QVERIFY(!deleteQueueButton->property("enabled").toBool());
 
-    // 主窗口的新增事件入口禁用。
-    QObject *addEventButton = findObject(QStringLiteral("addEventButton"));
-    QVERIFY(addEventButton != nullptr);
-    QVERIFY(!addEventButton->property("enabled").toBool());
+    // 主窗口的新增事件入口禁用（顶部按钮已删除，入口在菜单里）。
+    QObject *addEventMenuItem = findObject(QStringLiteral("addEventMenuItem"));
+    QVERIFY(addEventMenuItem != nullptr);
+    QVERIFY(!addEventMenuItem->property("enabled").toBool());
 
     // 项目属性按钮与网关齿轮禁用。
     QObject *projectPropertiesButton = findObject(QStringLiteral("projectPropertiesButton"));
@@ -2563,6 +2579,175 @@ void TestUi::projectSaveRefreshesUpdateTime()
     QCOMPARE(reopened.projectProperty(QStringLiteral("createdTime")).toString(), createdBefore);
     QCOMPARE(reopened.projectProperty(QStringLiteral("updatedTime")).toString(),
              updatedText->property("text").toString());
+}
+
+/** 顶部一行：时钟与错误提示在热备卡片顶部，旧的顶部按钮条与底部状态栏都已删除。 */
+void TestUi::topBarHasClockAndNoHeaderFooter()
+{
+    // 热备卡片在项目卡片上方，卡片顶行带时钟与错误提示。
+    QObject *card = findObject(QStringLiteral("redundancyCard"));
+    QVERIFY(card != nullptr);
+    QVERIFY(findObject(QStringLiteral("wallClockText")) != nullptr);
+    QVERIFY(findObject(QStringLiteral("redundancyErrorText")) != nullptr);
+
+    // 时钟在顶部区域：位置必须落在卡片顶行的高度范围内（不是内容区底部）。
+    auto *clock = qobject_cast<QQuickItem *>(findObject(QStringLiteral("wallClockText")));
+    QVERIFY(clock != nullptr);
+    auto *cardItem = qobject_cast<QQuickItem *>(card);
+    QVERIFY(cardItem != nullptr);
+    QVERIFY2(clock->isVisible(), "时钟不可见");
+    QVERIFY2(clock->height() > 0 && clock->width() > 0, "时钟没有尺寸");
+    // 卡片位于窗口上部：时钟不能落在窗口底部。
+    const QPointF clockPos = clock->mapToScene(QPointF(0, 0));
+    const QRectF cardRect = cardItem->mapRectToScene(QRectF(0, 0, cardItem->width(),
+                                                              cardItem->height()));
+    QVERIFY2(cardRect.contains(clockPos), "时钟不在热备卡片范围内");
+    QVERIFY2(clockPos.y() < m_window->height() / 2, "时钟不在界面顶部");
+
+    // 旧的顶部按钮与底部状态栏已删除。
+    QVERIFY(findObject(QStringLiteral("addEventButton")) == nullptr);
+    QVERIFY(findObject(QStringLiteral("eventPaletteButton")) == nullptr);
+    QVERIFY(findObject(QStringLiteral("logButton")) == nullptr);
+
+    // 菜单里仍有对应入口（菜单栏保持纯菜单，不放热备设置）。
+    QVERIFY(findObject(QStringLiteral("addEventMenuItem")) != nullptr);
+    QVERIFY(findObject(QStringLiteral("eventPaletteMenuItem")) != nullptr);
+    QVERIFY(findObject(QStringLiteral("logMenuItem")) != nullptr);
+}
+
+/** 热备卡片：字段回填当前配置，改动即时生效并写入程序配置文件。 */
+void TestUi::redundancyDialogSettings()
+{
+    QObject *card = findObject(QStringLiteral("redundancyCard"));
+    QVERIFY(card != nullptr);
+
+    QObject *enabledCheck = card->findChild<QObject *>(QStringLiteral("redundancyEnabledCheck"));
+    QObject *masterRadio = card->findChild<QObject *>(QStringLiteral("redundancyMasterRadio"));
+    QObject *slaveRadio = card->findChild<QObject *>(QStringLiteral("redundancySlaveRadio"));
+    QObject *nodeIdField = card->findChild<QObject *>(QStringLiteral("redundancyNodeIdField"));
+    QObject *listenIpField = card->findChild<QObject *>(QStringLiteral("redundancyListenIpField"));
+    QObject *listenPortSpin = card->findChild<QObject *>(QStringLiteral("redundancyListenPortSpin"));
+    QObject *prioritySpin = card->findChild<QObject *>(QStringLiteral("redundancyPrioritySpin"));
+    QObject *peerIpField = card->findChild<QObject *>(QStringLiteral("redundancyPeerIpField"));
+    QObject *peerPortSpin = card->findChild<QObject *>(QStringLiteral("redundancyPeerPortSpin"));
+    QVERIFY(enabledCheck != nullptr);
+    QVERIFY(masterRadio != nullptr);
+    QVERIFY(slaveRadio != nullptr);
+    QVERIFY(nodeIdField != nullptr);
+    QVERIFY(listenIpField != nullptr);
+    QVERIFY(listenPortSpin != nullptr);
+    QVERIFY(prioritySpin != nullptr);
+    QVERIFY(peerIpField != nullptr);
+    QVERIFY(peerPortSpin != nullptr);
+
+    // 未改动时，表单值与后端当前配置一致。
+    const QVariantMap settings = m_viewModel->redundancySettings();
+    QCOMPARE(masterRadio->property("checked").toBool(),
+             settings.value(QStringLiteral("mode")).toString() != QStringLiteral("slave"));
+    QCOMPARE(slaveRadio->property("checked").toBool(),
+             settings.value(QStringLiteral("mode")).toString() == QStringLiteral("slave"));
+    QCOMPARE(nodeIdField->property("text").toString(),
+             settings.value(QStringLiteral("nodeId")).toString());
+    QCOMPARE(listenIpField->property("text").toString(),
+             settings.value(QStringLiteral("listenIp")).toString());
+    // SpinBox 的值不能被 from/to 的默认边界钳掉（默认端口是 19010）。
+    QCOMPARE(listenPortSpin->property("value").toInt(),
+             settings.value(QStringLiteral("listenPort")).toInt());
+    QCOMPARE(peerPortSpin->property("value").toInt(),
+             settings.value(QStringLiteral("peerPort")).toInt());
+    QCOMPARE(prioritySpin->property("value").toInt(),
+             settings.value(QStringLiteral("priority")).toInt());
+
+    // 填入监听参数：改动即时生效并写入程序配置文件。
+    QVERIFY(listenIpField->setProperty("text", QStringLiteral("127.0.0.1")));
+    QVERIFY(listenPortSpin->setProperty("value", 39461));
+    QVERIFY(peerIpField->setProperty("text", QStringLiteral("127.0.0.1")));
+    QVERIFY(peerPortSpin->setProperty("value", 39461));
+    // 文本框只有用户输入才自动提交，程序化改完补一次提交（与用户操作等价）。
+    QVERIFY(QMetaObject::invokeMethod(card, "apply"));
+    QTest::qWait(200);
+
+    const QVariantMap saved = m_viewModel->redundancySettings();
+    QCOMPARE(saved.value(QStringLiteral("listenIp")).toString(), QStringLiteral("127.0.0.1"));
+    QCOMPARE(saved.value(QStringLiteral("listenPort")).toInt(), 39461);
+    QCOMPARE(saved.value(QStringLiteral("peerPort")).toInt(), 39461);
+
+    // 配置文件确实写到了磁盘（下次启动按它恢复模式与监听地址）。
+    const QString configPath = m_viewModel->redundancyConfigPath();
+    QVERIFY(!configPath.isEmpty());
+    QVERIFY(QFile::exists(configPath));
+    // 读完立即关闭：Windows 上文件被占用时 QSaveFile 无法替换它。
+    auto readRedundancyConfig = [&configPath]() {
+        QFile file(configPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object()
+                   .value(QStringLiteral("redundancy")).toObject();
+    };
+    const QJsonObject redundancy = readRedundancyConfig();
+    QCOMPARE(redundancy.value(QStringLiteral("listenPort")).toInt(), 39461);
+    QCOMPARE(redundancy.value(QStringLiteral("peerPort")).toInt(), 39461);
+
+    // 切换到从机：模式与角色都要落到后端与配置文件。
+    QVERIFY(slaveRadio->setProperty("checked", true));
+    QTest::qWait(200);
+    QCOMPARE(m_viewModel->redundancySettings().value(QStringLiteral("mode")).toString(),
+             QStringLiteral("slave"));
+    QCOMPARE(readRedundancyConfig().value(QStringLiteral("mode")).toString(),
+             QStringLiteral("slave"));
+
+    // 复位：关掉热备，避免影响后续测试与现场配置。
+    QVariantMap reset;
+    reset.insert(QStringLiteral("enabled"), false);
+    QVERIFY(m_viewModel->setRedundancySettings(reset));
+    QVERIFY(!m_viewModel->redundancySettings().value(QStringLiteral("enabled")).toBool());
+}
+
+/** 启动回填不能把配置文件改写掉：端口等数值不能被控件的默认边界钳成 1。 */
+void TestUi::redundancyCardDoesNotOverwriteConfigOnStartup()
+{
+    const QString configPath = m_viewModel->redundancyConfigPath();
+    QVERIFY(!configPath.isEmpty());
+
+    // 写一份非默认配置，再让卡片重新回填。
+    QVariantMap settings;
+    settings.insert(QStringLiteral("enabled"), true);
+    settings.insert(QStringLiteral("mode"), QStringLiteral("slave"));
+    settings.insert(QStringLiteral("nodeId"), QStringLiteral("C"));
+    settings.insert(QStringLiteral("priority"), 5);
+    settings.insert(QStringLiteral("listenIp"), QStringLiteral("127.0.0.1"));
+    settings.insert(QStringLiteral("listenPort"), 39781);
+    settings.insert(QStringLiteral("peerIp"), QStringLiteral("127.0.0.1"));
+    settings.insert(QStringLiteral("peerPort"), 39782);
+    QVERIFY(m_viewModel->setRedundancySettings(settings));
+
+    auto readRedundancyConfig = [&configPath]() {
+        QFile file(configPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object()
+                   .value(QStringLiteral("redundancy")).toObject();
+    };
+    const QJsonObject before = readRedundancyConfig();
+    QCOMPARE(before.value(QStringLiteral("listenPort")).toInt(), 39781);
+
+    // 卡片重新回填（模拟再次打开界面）：配置文件内容必须保持不变。
+    QObject *card = findObject(QStringLiteral("redundancyCard"));
+    QVERIFY(card != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(card, "loadValues"));
+    QTest::qWait(300);
+
+    const QJsonObject after = readRedundancyConfig();
+    QCOMPARE(after.value(QStringLiteral("listenPort")).toInt(), 39781);
+    QCOMPARE(after.value(QStringLiteral("peerPort")).toInt(), 39782);
+    QCOMPARE(after.value(QStringLiteral("mode")).toString(), QStringLiteral("slave"));
+    QCOMPARE(after.value(QStringLiteral("nodeId")).toString(), QStringLiteral("C"));
+    QCOMPARE(after.value(QStringLiteral("priority")).toInt(), 5);
+
+    // 复位：关掉热备。
+    QVariantMap reset;
+    reset.insert(QStringLiteral("enabled"), false);
+    QVERIFY(m_viewModel->setRedundancySettings(reset));
 }
 
 int main(int argc, char *argv[])

@@ -4,6 +4,7 @@
 #include "lightshow/EventMethod.h"
 #include "lightshow/PointTablePlugin.h"
 #include "lightshow/Protocol.h"
+#include "lightshow/Settings.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -11,8 +12,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QHostInfo>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QUdpSocket>
 
 namespace ls {
 namespace {
@@ -91,6 +94,88 @@ RedundancyPeer::RedundancyPeer(QObject *parent)
 {
     m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &RedundancyPeer::onTimeout);
+    // 收发心跳的 UDP 套接字：接收端绑定监听地址，发送端按对端地址发。
+    m_rxSocket = new QUdpSocket(this);
+    m_txSocket = new QUdpSocket(this);
+    connect(m_rxSocket, &QUdpSocket::readyRead, this, &RedundancyPeer::onReadyRead);
+}
+
+void RedundancyPeer::setRoleLocked(bool master)
+{
+    m_roleLocked = true;
+    setMaster(master);
+}
+
+bool RedundancyPeer::listen(const QString &ip, quint16 port, QString *error)
+{
+    if (!m_rxSocket) {
+        if (error) *error = QStringLiteral("UDP 接收套接字未就绪");
+        return false;
+    }
+    QHostAddress address;
+    const QString trimmed = ip.trimmed();
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("0.0.0.0") || trimmed == QStringLiteral("*"))
+        address = QHostAddress(QHostAddress::Any);
+    else {
+        address = QHostAddress(trimmed);
+        if (address.isNull()) {
+            if (error) *error = QStringLiteral("监听地址无效: ") + trimmed;
+            return false;
+        }
+    }
+    m_rxSocket->close();
+    if (!m_rxSocket->bind(address, port)) {
+        if (error) *error = m_rxSocket->errorString();
+        return false;
+    }
+    return true;
+}
+
+void RedundancyPeer::stopListening()
+{
+    if (m_rxSocket)
+        m_rxSocket->close();
+}
+
+bool RedundancyPeer::isListening() const
+{
+    return m_rxSocket && m_rxSocket->state() == QAbstractSocket::BoundState;
+}
+
+QString RedundancyPeer::listenEndpoint() const
+{
+    if (!isListening())
+        return QString();
+    return QStringLiteral("%1:%2").arg(m_rxSocket->localAddress().toString(),
+                                       QString::number(m_rxSocket->localPort()));
+}
+
+void RedundancyPeer::setPeerAddress(const QString &ip, quint16 port)
+{
+    m_peerIp = ip.trimmed();
+    m_peerPort = port;
+}
+
+QString RedundancyPeer::peerEndpoint() const
+{
+    if (m_peerIp.isEmpty() || m_peerPort == 0)
+        return QString();
+    return QStringLiteral("%1:%2").arg(m_peerIp, QString::number(m_peerPort));
+}
+
+void RedundancyPeer::onReadyRead()
+{
+    if (!m_rxSocket)
+        return;
+    while (m_rxSocket->hasPendingDatagrams()) {
+        QByteArray buffer;
+        buffer.resize(static_cast<int>(m_rxSocket->pendingDatagramSize()));
+        const qint64 read = m_rxSocket->readDatagram(buffer.data(), buffer.size());
+        if (read < 0)
+            continue;
+        buffer.resize(static_cast<int>(read));
+        onPeerHeartbeat(buffer);
+    }
 }
 
 void RedundancyPeer::configure(const QString &nodeId, int priority, const QString &peer)
@@ -130,21 +215,44 @@ void RedundancyPeer::onPeerHeartbeat(const QByteArray &line)
     const QJsonObject obj = doc.object();
     m_peerNodeId = obj.value(QStringLiteral("nodeId")).toString();
     m_peerPriority = obj.value(QStringLiteral("priority")).toInt(0);
-    m_localClockMs = obj.value(QStringLiteral("clockMs")).toVariant().toLongLong();
+    m_peerClockMs = obj.value(QStringLiteral("clockMs")).toVariant().toLongLong();
     m_missed = 0;
+    emit peerClockReceived(m_peerClockMs);
+    if (m_roleLocked)
+        return; // 主机/从机已在配置里选定：不参与自动选举
     const bool peerWins = (m_peerPriority > m_priority)
                        || (m_peerPriority == m_priority && !m_peerNodeId.isEmpty() && m_peerNodeId < m_nodeId);
     setMaster(!peerWins);
 }
 
-void RedundancyPeer::onTimeout()
+void RedundancyPeer::sendHeartbeat()
 {
     QJsonObject obj;
     obj.insert(QStringLiteral("nodeId"), m_nodeId);
     obj.insert(QStringLiteral("priority"), m_priority);
     obj.insert(QStringLiteral("role"), m_master ? QStringLiteral("master") : QStringLiteral("standby"));
     obj.insert(QStringLiteral("clockMs"), static_cast<qint64>(m_localClockMs));
-    emit heartbeatReady(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    const QByteArray line = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    emit heartbeatReady(line);
+    if (!m_txSocket || m_peerIp.isEmpty() || m_peerPort == 0)
+        return;
+    QHostAddress address(m_peerIp);
+    if (address.isNull()) {
+        // 允许填主机名：解析一次再发。
+        const QHostInfo info = QHostInfo::fromName(m_peerIp);
+        if (!info.addresses().isEmpty())
+            address = info.addresses().first();
+    }
+    if (address.isNull())
+        return;
+    m_txSocket->writeDatagram(line, address, m_peerPort);
+}
+
+void RedundancyPeer::onTimeout()
+{
+    sendHeartbeat();
+    if (m_roleLocked)
+        return; // 角色已锁定：只发心跳，不参与选举
     if (m_peer.isEmpty())
         return;
     if (++m_missed >= 3) {
@@ -159,6 +267,83 @@ ShowApplication::ShowApplication(QObject *parent)
 {
     // 时间轴的演出时间由项目定时器驱动，这里只同步时钟的时长与状态。
     m_timeline.bindClockMeta(&m_clock);
+    // 程序配置：启动即加载；热备开启时自动进入 UDP 监听。
+    m_settings = ShowSettings::load();
+    applyRedundancySettings(m_settings.redundancy);
+    // 心跳里带上本地演出时间：从机据此跟随主机。
+    connect(&m_clock, &ClockController::tick, this, [this] {
+        m_redundancy.setLocalClockMs(m_clock.currentMs());
+    });
+    connect(&m_redundancy, &RedundancyPeer::peerClockReceived, this, [this](qint64 clockMs) {
+        // 从机跟随主机时间：主机在跑时，从机的演出时间对齐过去。
+        if (!m_settings.redundancy.enabled || m_settings.redundancy.isMaster())
+            return;
+        if (!m_showRunning)
+            return;
+        if (qAbs(m_clock.currentMs() - clockMs) > 50)
+            m_clock.seek(clockMs);
+    });
+}
+
+bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings, QString *error)
+{
+    // 监听失败时回滚到旧配置：界面显示的状态必须与实际监听一致。
+    const RedundancySettings previous = m_settings.redundancy;
+    m_settings.redundancy = settings;
+    const QString peerText = settings.peerIp.isEmpty()
+        ? QString()
+        : QStringLiteral("%1:%2").arg(settings.peerIp, QString::number(settings.peerPort));
+    m_redundancy.configure(settings.nodeId, settings.priority, peerText);
+    m_redundancy.setPeerAddress(settings.peerIp, settings.peerPort);
+    m_redundancy.stopListening();
+    if (!settings.enabled) {
+        m_redundancy.stop();
+        emit statusChanged();
+        return true;
+    }
+    // 模式一旦选定（主机/从机）就锁定，不再自动选举。
+    m_redundancy.setRoleLocked(settings.isMaster());
+    QString listenError;
+    if (!m_redundancy.listen(settings.listenIp, settings.listenPort, &listenError)) {
+        if (error) *error = listenError;
+        m_redundancy.stop();
+        // 回到旧配置：旧配置仍然可用（端口没被占用的话）。
+        m_settings.redundancy = previous;
+        m_redundancy.configure(previous.nodeId, previous.priority, previous.peerIp);
+        m_redundancy.setPeerAddress(previous.peerIp, previous.peerPort);
+        if (previous.enabled) {
+            QString rollbackError;
+            m_redundancy.setRoleLocked(previous.isMaster());
+            if (!m_redundancy.listen(previous.listenIp, previous.listenPort, &rollbackError))
+                m_redundancy.stop();
+            else
+                m_redundancy.start();
+        }
+        emit logMessage(3, QStringLiteral("热备监听失败: ") + listenError);
+        emit statusChanged();
+        return false;
+    }
+    m_redundancy.start();
+    emit logMessage(1, QStringLiteral("热备已启用：%1，监听 %2，对端 %3")
+                        .arg(settings.isMaster() ? QStringLiteral("主机") : QStringLiteral("从机"),
+                             m_redundancy.listenEndpoint(), m_redundancy.peerEndpoint()));
+    emit statusChanged();
+    return true;
+}
+
+QString ShowApplication::redundancyStatus() const
+{
+    if (!m_settings.redundancy.enabled)
+        return QStringLiteral("未启用");
+    QString status = m_settings.redundancy.isMaster() ? QStringLiteral("主机")
+                                                        : QStringLiteral("从机");
+    status += QStringLiteral(" · 监听 %1").arg(m_redundancy.listenEndpoint());
+    const QString peer = m_redundancy.peerEndpoint();
+    if (!peer.isEmpty())
+        status += QStringLiteral(" · 对端 %1").arg(peer);
+    status += m_redundancy.peerSeen() ? QStringLiteral(" · 对端在线")
+                                       : QStringLiteral(" · 对端未上线");
+    return status;
 }
 
 ShowApplication::~ShowApplication()
@@ -435,12 +620,10 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
     for (const QString &warning : skippedQueues)
         emit logMessage(2, warning);
 
-    const RedundancyConfigData &redundancy = m_project->redundancy;
-    m_redundancy.configure(redundancy.nodeId, redundancy.priority, redundancy.peer);
-    if (redundancy.enabled)
-        m_redundancy.start();
-    else
-        m_redundancy.stop();
+    // 热备参数来自程序配置文件（与项目无关）：加载项目不再改动监听状态。
+    if (m_project->redundancy.enabled && !m_settings.redundancy.enabled) {
+        emit logMessage(2, QStringLiteral("项目里开启了热备，但程序配置未开启，请在「热备设置」中开启"));
+    }
 
     emit statusChanged();
     return true;
@@ -827,7 +1010,8 @@ void ShowApplication::setProjectUi(const UiVisualSpec &spec)
 
 void ShowApplication::dispatchEvent(const QString &queueId, const QString &eventId, const EventPayload &payload)
 {
-    if (m_project && m_project->redundancy.enabled && !m_redundancy.isMaster()) {
+    // 从机不下发指令：等主机切换后再发。
+    if (m_settings.redundancy.enabled && !m_redundancy.isMaster()) {
         emit logMessage(2, QStringLiteral("备机不发送指令: ") + eventId);
         return;
     }
