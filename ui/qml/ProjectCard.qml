@@ -11,14 +11,16 @@ Rectangle {
     /** 主窗口所在位置：弹出的子窗口按它居中。 */
     property rect hostGeometry: Qt.rect(0, 0, 0, 0)
     property real headerHeight: 22
-    property real rowHeight: 17
+    property real rowHeight: 16
     property real splitterSize: 4
-    property real minCardHeight: 56
-    // 属性字段按 schema 生成；行数随字段数变化，卡片高度跟着收紧。
+    property real minCardHeight: 44
+    // 属性字段按 schema 生成；所有属性集中在同一行，不再分行显示。
     property var fields: root.controller ? root.controller.projectFields : []
-    property int propertyRowCount: Math.ceil(Math.max(1, fields.length) / 5) + 1
+    // 列数 = 字段数 + 1（网关一格）：所有内容挤在一行里，卡片最紧凑。
+    property int propertyColumns: Math.max(1, fields.length) + 1
+    property int propertyRowCount: Math.ceil((Math.max(1, fields.length) + 1) / propertyColumns)
     property real cardHeight: Math.max(minCardHeight,
-                                       headerHeight + propertyRowCount * rowHeight + 12 + splitterSize)
+                                       headerHeight + propertyRowCount * rowHeight + 8 + splitterSize)
     Layout.preferredHeight: cardHeight
     Layout.minimumHeight: minCardHeight
     implicitHeight: cardHeight
@@ -145,8 +147,8 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.topMargin: 2
         anchors.bottomMargin: 2
-        columns: 5
-        columnSpacing: 6
+        columns: root.propertyColumns
+        columnSpacing: 4
         rowSpacing: 1
 
         Repeater {
@@ -155,12 +157,13 @@ Rectangle {
             delegate: RowLayout {
                 Layout.columnSpan: 1
                 Layout.fillWidth: true
-                spacing: 3
+                spacing: 2
                 Text {
                     text: modelData.label
                     color: "#8C8C8C"
                     font.pixelSize: 10
-                    Layout.preferredWidth: 52
+                    // 标签宽度跟着文字走（上限 64），短标签不占空位，长标签不被截断。
+                    Layout.maximumWidth: 64
                     elide: Text.ElideRight
                 }
                 Text {
@@ -175,9 +178,9 @@ Rectangle {
             }
         }
 
-        // 网关配置：网关是集合，不属于单个属性字段，单独一行。
+        // 网关配置：网关是集合，不属于单个属性字段，但与属性同处一行。
         RowLayout {
-            Layout.columnSpan: 5
+            Layout.columnSpan: 1
             Layout.fillWidth: true
             spacing: 4
             Text {

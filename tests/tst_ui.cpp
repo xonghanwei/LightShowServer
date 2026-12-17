@@ -413,6 +413,34 @@ void TestUi::projectCardAndQueueEnabled()
                             QStringLiteral("projectProperty-createdTime")) != nullptr);
     QVERIFY(findInRepeater(propertyRepeater,
                             QStringLiteral("projectProperty-updatedTime")) != nullptr);
+    // 所有属性集中在同一行：第一个与最后一个属性的纵坐标相同。
+    auto *cardName = qobject_cast<QQuickItem *>(
+        findInRepeater(propertyRepeater, QStringLiteral("projectProperty-name")));
+    auto *cardStart = qobject_cast<QQuickItem *>(
+        findInRepeater(propertyRepeater, QStringLiteral("projectProperty-showStartTime")));
+    auto *cardEnd = qobject_cast<QQuickItem *>(
+        findInRepeater(propertyRepeater, QStringLiteral("projectProperty-showEndTime")));
+    auto *cardUpdated = qobject_cast<QQuickItem *>(
+        findInRepeater(propertyRepeater, QStringLiteral("projectProperty-updatedTime")));
+    QVERIFY(cardName != nullptr);
+    QVERIFY(cardStart != nullptr);
+    QVERIFY(cardEnd != nullptr);
+    QVERIFY(cardUpdated != nullptr);
+    const auto rowY = [](QQuickItem *item) {
+        return item->mapToScene(QPointF(0, 0)).y();
+    };
+    QVERIFY2(qAbs(rowY(cardName) - rowY(cardUpdated)) < 1.0,
+             "项目属性应全部排在同一行");
+    QVERIFY2(qAbs(rowY(cardStart) - rowY(cardEnd)) < 1.0,
+             "开始表演时间与结束表演时间应在同一行");
+    // 同一行里各属性的文本都应完整显示，不被省略号截断。
+    for (QQuickItem *item : { cardName, cardStart, cardEnd, cardUpdated }) {
+        QVERIFY(item != nullptr);
+        QVERIFY2(item->property("truncated").isValid(),
+                 "缺少 truncated 属性，截断检查会形同虚设");
+        QVERIFY2(!item->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("属性文本被截断: %1").arg(item->objectName())));
+    }
     // 属性页不含 UI 接口属性。
     QVERIFY(findInRepeater(propertyRepeater, QStringLiteral("projectProperty-color")) == nullptr);
 
@@ -454,10 +482,10 @@ void TestUi::projectCardAndQueueEnabled()
     QVERIFY(info.contains(QStringLiteral("gateways")));
     QVERIFY(info.contains(QStringLiteral("ui")));
 
-    // 项目卡片布局收紧：属性行排成一行，默认高度明显低于旧版（108）。
+    // 项目卡片布局收紧：所有属性挤在一行，默认高度明显低于旧版（108）。
     QCOMPARE(propertyRepeater->property("count").toInt(), fields.size());
     const qreal defaultHeight = card->property("cardHeight").toReal();
-    QVERIFY2(defaultHeight <= 90,
+    QVERIFY2(defaultHeight <= 56,
              qPrintable(QStringLiteral("项目卡片默认高度未收紧: %1").arg(defaultHeight)));
 
     // 项目卡片高度可调整，并受最小高度约束。
