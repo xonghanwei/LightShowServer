@@ -104,8 +104,9 @@ Rectangle {
         return ok
     }
     /**
-     * 跟随后端的角色：从机接管后会自动升为主机，这里把单选框回填成新角色。
-     * 回填不写配置文件（配置由后端在角色变化时落盘）。
+     * 跟随后端的启动角色：单选框表示的是程序配置项里的启动角色，
+     * 运行时接管升主不会改写它（当前角色看状态行）。
+     * 回填不写配置文件。
      */
     function syncRoleFromBackend() {
         if (!root.controller)
@@ -218,12 +219,17 @@ Rectangle {
                 spacing: 8
                 Layout.column: 1
                 Layout.columnSpan: 2
+                Text { text: qsTr("启动角色"); color: "#8C8C8C"; font.pixelSize: 10 }
                 RadioButton {
                     id: masterRadio
                     objectName: "redundancyMasterRadio"
                     text: qsTr("主机")
                     font.pixelSize: 10
                     implicitHeight: 18
+                    // 启动角色由程序配置项决定：程序启动时按它进入热备。
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("程序启动时以主机身份进入：自动监听并下发指令")
                     onCheckedChanged: {
                         if (root.loading || !checked)
                             return
@@ -237,6 +243,9 @@ Rectangle {
                     text: qsTr("从机")
                     font.pixelSize: 10
                     implicitHeight: 18
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("程序启动时以从机身份进入：待命，主机失联后自动接管")
                     onCheckedChanged: {
                         if (root.loading || !checked)
                             return

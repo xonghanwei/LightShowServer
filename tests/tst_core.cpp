@@ -60,6 +60,7 @@ private slots:
     void redundancyPeerLostPromotes();
     void redundancyTakeoverContinuesShow();
     void redundancyTakeoverStartsShowAtPeerPosition();
+    void redundancyTakeoverWithoutAnyPeerHeartbeat();
     void showSettingsRoundTrip();
     void showApplicationStartsListeningFromSettings();
 
@@ -2001,19 +2002,22 @@ void TestCore::redundancyTakeoverContinuesShow()
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(app.clock()->currentMs() - 5000) < 200, 3000);
 
         // 主机失联：连续丢失心跳达到阈值后接管。
-        QTRY_VERIFY_WITH_TIMEOUT(app.settings().redundancy.isMaster(), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(app.isRedundancyMaster(), 8000);
         // 接管即升主：任期号 +1。
         QCOMPARE(app.settings().redundancy.epoch, 4);
         // 演出继续运行，没有停也没有回到开头。
         QVERIFY(app.isRunning());
         QVERIFY(app.clock()->currentMs() >= 5000);
-        // 角色与任期写回配置文件：下次启动仍是主机。
+        // 角色与任期写回配置文件：任期号要跨重启保持递增。
         const ls::ShowSettings reloaded = ls::ShowSettings::load(path, &error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
-        QCOMPARE(reloaded.redundancy.mode, QStringLiteral("master"));
         QCOMPARE(reloaded.redundancy.epoch, 4);
-        // 状态描述里能看到接管标记。
+        // 启动角色由配置项决定：接管不改写它，下次启动仍是从机。
+        QCOMPARE(reloaded.redundancy.mode, QStringLiteral("slave"));
+        QCOMPARE(app.settings().redundancy.mode, QStringLiteral("slave"));
+        // 状态描述里能看到接管标记与启动角色。
         QVERIFY(app.redundancyStatus().contains(QStringLiteral("已接管主机")));
+        QVERIFY(app.redundancyStatus().contains(QStringLiteral("启动角色：从机")));
         // 接管动作有日志：现场能看出接管发生过。
         bool takeoverLogged = false;
         for (const QList<QVariant> &args : logSpy) {
@@ -2021,6 +2025,50 @@ void TestCore::redundancyTakeoverContinuesShow()
                 takeoverLogged = true;
         }
         QVERIFY2(takeoverLogged, "接管没有写日志");
+    }
+    qunsetenv("LIGHTSHOW_SETTINGS_FILE");
+}
+
+/**
+ * 从机启动时主机就没上线：一样要按配置进入从机，并在判定失联后接管。
+ * 启动角色由配置项决定：接管后配置文件里仍是 slave，只有任期号 +1。
+ */
+void TestCore::redundancyTakeoverWithoutAnyPeerHeartbeat()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("slave");
+    settings.redundancy.nodeId = QStringLiteral("B");
+    settings.redundancy.listenIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.listenPort = 39477;
+    settings.redundancy.peerIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.peerPort = 39478;
+    settings.redundancy.epoch = 0;
+    settings.redundancy.lostThreshold = 1;
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+    qputenv("LIGHTSHOW_SETTINGS_FILE", path.toUtf8());
+
+    {
+        ls::ShowApplication app;
+        // 程序启动时按配置项进入从机（配置项决定以什么角色启动）。
+        QVERIFY(!app.isRedundancyMaster());
+        QCOMPARE(app.settings().redundancy.mode, QStringLiteral("slave"));
+        QVERIFY(app.redundancyStatus().startsWith(QStringLiteral("从机")));
+
+        // 主机一直没上线：判定失联后接管升主。
+        QTRY_VERIFY_WITH_TIMEOUT(app.isRedundancyMaster(), 8000);
+        QCOMPARE(app.redundancyEpoch(), 1);
+        // 启动角色没被接管改写，只有任期号 +1。
+        const ls::ShowSettings reloaded = ls::ShowSettings::load(path, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(reloaded.redundancy.mode, QStringLiteral("slave"));
+        QCOMPARE(reloaded.redundancy.epoch, 1);
     }
     qunsetenv("LIGHTSHOW_SETTINGS_FILE");
 }
@@ -2061,7 +2109,9 @@ void TestCore::redundancyTakeoverStartsShowAtPeerPosition()
         QCOMPARE(app.redundancyStatus().contains(QStringLiteral("对端在线")), true);
 
         // 主机失联：从机接管并升主。
-        QTRY_VERIFY_WITH_TIMEOUT(app.settings().redundancy.isMaster(), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(app.isRedundancyMaster(), 8000);
+        // 配置里的启动角色不变：下次启动仍按从机进入。
+        QCOMPARE(app.settings().redundancy.mode, QStringLiteral("slave"));
         // 接管要把演出拉起来，位置接着主机走（不是从 0 重来）。
         QVERIFY(app.isRunning());
         QVERIFY2(app.clock()->currentMs() >= 5000,

@@ -190,10 +190,12 @@ void RedundancyPeer::configure(const QString &nodeId, int priority, const QStrin
 
 void RedundancyPeer::start()
 {
-    if (!m_timer.isActive()) {
-        m_timer.start();
-        onTimeout();
-    }
+    if (m_timer.isActive())
+        return;
+    m_timer.start();
+    // 启动即发一次心跳，让对端立刻知道本机上线。
+    // 这里不计入丢失计数：刚启动还没有「等待窗口」，不能马上判定主机失联。
+    sendHeartbeat();
 }
 
 void RedundancyPeer::stop()
@@ -326,9 +328,6 @@ ShowApplication::ShowApplication(QObject *parent)
 {
     // 时间轴的演出时间由项目定时器驱动，这里只同步时钟的时长与状态。
     m_timeline.bindClockMeta(&m_clock);
-    // 程序配置：启动即加载；热备开启时自动进入 UDP 监听。
-    m_settings = ShowSettings::load();
-    applyRedundancySettings(m_settings.redundancy);
     // 心跳里带上本地演出时间：从机据此跟随主机。
     connect(&m_clock, &ClockController::tick, this, [this] {
         m_redundancy.setLocalClockMs(m_clock.currentMs());
@@ -342,18 +341,24 @@ ShowApplication::ShowApplication(QObject *parent)
         if (qAbs(m_clock.currentMs() - clockMs) > 50)
             m_clock.seek(clockMs);
     });
-    // 角色变化：主机/从机与任期都要落回程序配置文件，下次启动按新角色进入。
+    // 角色变化：任期号要落回程序配置文件，启动角色仍由配置项决定。
     connect(&m_redundancy, &RedundancyPeer::roleChanged, this, &ShowApplication::onRedundancyRoleChanged);
     // 判定主机失联：从机接管并升为主机。
     connect(&m_redundancy, &RedundancyPeer::peerLost, this, &ShowApplication::onRedundancyPeerLost);
     // 升主：继续当前的表演运行。
     connect(&m_redundancy, &RedundancyPeer::promotedToMaster, this, &ShowApplication::onRedundancyPromoted);
+    // 程序配置：启动即加载；热备开启时自动进入 UDP 监听。
+    // 放在信号连接之后：热备一启动就会先发一轮心跳，判定失联的处理器必须已经就位，
+    // 否则启动瞬间的失联信号会被丢掉，接管不会发生。
+    m_settings = ShowSettings::load();
+    applyRedundancySettings(m_settings.redundancy);
 }
 
 void ShowApplication::onRedundancyRoleChanged(bool isMaster)
 {
-    // 角色变了（升主或降级）：写回配置文件，界面与下次启动都看到一致的角色。
-    persistRedundancyRole(isMaster);
+    // 角色变了（接管升主或降级）：只有任期号落盘，
+    // 启动角色（主机/从机）始终由配置项决定，接管不改写它。
+    persistRedundancyState();
     emit logMessage(1, isMaster ? QStringLiteral("本机已升为主机（任期 %1）").arg(m_redundancy.epoch())
                                 : QStringLiteral("本机降为从机（任期 %1）").arg(m_redundancy.epoch()));
     emit statusChanged();
@@ -404,10 +409,10 @@ void ShowApplication::takeoverShow()
     emit logMessage(1, QStringLiteral("接管完成：从 %1 继续演出").arg(nowMs));
 }
 
-void ShowApplication::persistRedundancyRole(bool isMaster)
+void ShowApplication::persistRedundancyState()
 {
-    // 角色与任期写回程序配置文件：下次启动按新的角色进入（例如从机接管后仍是主机）。
-    m_settings.redundancy.mode = isMaster ? QStringLiteral("master") : QStringLiteral("slave");
+    // 只把任期号写回配置文件：任期号必须跨重启保持递增，才能防住旧主机复活。
+    // 启动角色（mode）不在这里改：它由配置项决定，程序启动时按它进入。
     m_settings.redundancy.epoch = m_redundancy.epoch();
     QString error;
     if (!m_settings.save(QString(), &error))
@@ -423,28 +428,38 @@ void ShowApplication::updateRedundancyLocalState()
 
 bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings, QString *error)
 {
+    // 入参可能就是 m_settings.redundancy 本身（程序启动时按配置加载就是这条路），
+    // 先取一份拷贝，前后比较才拿得到真正的「改动前」状态。
+    const RedundancySettings incoming = settings;
     // 监听失败时回滚到旧配置：界面显示的状态必须与实际监听一致。
     const RedundancySettings previous = m_settings.redundancy;
-    m_settings.redundancy = settings;
-    const QString peerText = settings.peerIp.isEmpty()
+    // 角色只在操作员显式改「主机/从机」时才切换：
+    //  - 改端口、改阈值等参数不碰当前角色（接管升主后的角色不会被无关改动顶掉）；
+    //  - 程序启动时按配置项里的角色进入（配置项决定是否自动启动与以什么角色启动）。
+    const bool roleChanged = (previous.mode != incoming.mode);
+    // 第一次应用（程序启动时按配置进入）：角色必须按配置项定下来。
+    const bool firstApply = !m_redundancy.isRoleLocked();
+    m_settings.redundancy = incoming;
+    const QString peerText = incoming.peerIp.isEmpty()
         ? QString()
-        : QStringLiteral("%1:%2").arg(settings.peerIp, QString::number(settings.peerPort));
-    m_redundancy.configure(settings.nodeId, settings.priority, peerText);
-    m_redundancy.setPeerAddress(settings.peerIp, settings.peerPort);
+        : QStringLiteral("%1:%2").arg(incoming.peerIp, QString::number(incoming.peerPort));
+    m_redundancy.configure(incoming.nodeId, incoming.priority, peerText);
+    m_redundancy.setPeerAddress(incoming.peerIp, incoming.peerPort);
     // 任期号取配置与当前值的较大者：接管升主后不会被旧配置覆盖回去。
-    m_redundancy.setEpoch(qMax(settings.epoch, m_redundancy.epoch()));
+    m_redundancy.setEpoch(qMax(incoming.epoch, m_redundancy.epoch()));
     m_settings.redundancy.epoch = m_redundancy.epoch();
-    m_redundancy.setLostThreshold(settings.lostThreshold);
+    m_redundancy.setLostThreshold(incoming.lostThreshold);
     m_redundancy.stopListening();
-    if (!settings.enabled) {
+    if (!incoming.enabled) {
         m_redundancy.stop();
         emit statusChanged();
         return true;
     }
-    // 模式一旦选定（主机/从机）就锁定，不再自动选举。
-    m_redundancy.setRoleLocked(settings.isMaster());
+    // 角色：配置里换了主机/从机才切换；其余字段改动不动当前角色。
+    if (roleChanged || firstApply)
+        m_redundancy.setRoleLocked(incoming.isMaster());
     QString listenError;
-    if (!m_redundancy.listen(settings.listenIp, settings.listenPort, &listenError)) {
+    if (!m_redundancy.listen(incoming.listenIp, incoming.listenPort, &listenError)) {
         if (error) *error = listenError;
         m_redundancy.stop();
         // 回到旧配置：旧配置仍然可用（端口没被占用的话）。
@@ -458,7 +473,9 @@ bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings
         m_redundancy.setLostThreshold(previous.lostThreshold);
         if (previous.enabled) {
             QString rollbackError;
-            m_redundancy.setRoleLocked(previous.isMaster());
+            // 回滚：角色也回到旧配置（本次调用改过角色，或角色还没定过）。
+            if (roleChanged || firstApply)
+                m_redundancy.setRoleLocked(previous.isMaster());
             if (!m_redundancy.listen(previous.listenIp, previous.listenPort, &rollbackError))
                 m_redundancy.stop();
             else
@@ -470,7 +487,7 @@ bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings
     }
     m_redundancy.start();
     emit logMessage(1, QStringLiteral("热备已启用：%1，监听 %2，对端 %3")
-                        .arg(settings.isMaster() ? QStringLiteral("主机") : QStringLiteral("从机"),
+                        .arg(incoming.isMaster() ? QStringLiteral("主机") : QStringLiteral("从机"),
                              m_redundancy.listenEndpoint(), m_redundancy.peerEndpoint()));
     emit statusChanged();
     return true;
@@ -480,8 +497,14 @@ QString ShowApplication::redundancyStatus() const
 {
     if (!m_settings.redundancy.enabled)
         return QStringLiteral("未启用");
+    // 开头是「当前角色」：接管升主后与配置里的启动角色可能不同，要说清楚。
     QString status = m_redundancy.isMaster() ? QStringLiteral("主机")
                                               : QStringLiteral("从机");
+    if (m_redundancy.isMaster() != m_settings.redundancy.isMaster()) {
+        status += QStringLiteral("（启动角色：%1）")
+                      .arg(m_settings.redundancy.isMaster() ? QStringLiteral("主机")
+                                                             : QStringLiteral("从机"));
+    }
     status += QStringLiteral(" · 任期 %1").arg(m_redundancy.epoch());
     status += QStringLiteral(" · 监听 %1").arg(m_redundancy.listenEndpoint());
     const QString peer = m_redundancy.peerEndpoint();
@@ -492,6 +515,17 @@ QString ShowApplication::redundancyStatus() const
     if (m_redundancy.isPromoted())
         status += QStringLiteral(" · 已接管主机");
     return status;
+}
+
+bool ShowApplication::isRedundancyMaster() const
+{
+    // 运行时角色：接管升主后为 true，与配置项里的启动角色可能不同。
+    return m_redundancy.isMaster();
+}
+
+int ShowApplication::redundancyEpoch() const
+{
+    return m_redundancy.epoch();
 }
 
 ShowApplication::~ShowApplication()

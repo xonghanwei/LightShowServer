@@ -2752,8 +2752,8 @@ void TestUi::redundancyCardDoesNotOverwriteConfigOnStartup()
 }
 
 /**
- * 热备卡片：显示角色与任期，失联判定阈值可改并写进配置文件；
- * 后端角色变化（例如从机接管后升为主机）后单选框要跟着回填。
+ * 热备卡片：单选框表示程序配置项里的启动角色，接管升主不改写它；
+ * 状态行区分「当前角色」与「启动角色」；失联判定阈值可改并写进配置文件。
  */
 void TestUi::redundancyCardShowsRoleAndThreshold()
 {
@@ -2768,7 +2768,16 @@ void TestUi::redundancyCardShowsRoleAndThreshold()
     QVERIFY(slaveRadio != nullptr);
     QVERIFY(thresholdSpin != nullptr);
 
-    // 先设一份从机配置：角色、任期都要出现在状态行里。
+    const QString configPath = m_viewModel->redundancyConfigPath();
+    auto readRedundancyConfig = [&configPath]() {
+        QFile file(configPath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object()
+                   .value(QStringLiteral("redundancy")).toObject();
+    };
+
+    // 先设一份从机配置：失联判定 1 秒，主机不可达时很快就会接管。
     QVariantMap settings;
     settings.insert(QStringLiteral("enabled"), true);
     settings.insert(QStringLiteral("mode"), QStringLiteral("slave"));
@@ -2778,41 +2787,45 @@ void TestUi::redundancyCardShowsRoleAndThreshold()
     settings.insert(QStringLiteral("listenPort"), 39791);
     settings.insert(QStringLiteral("peerIp"), QStringLiteral("127.0.0.1"));
     settings.insert(QStringLiteral("peerPort"), 39792);
-    settings.insert(QStringLiteral("lostThreshold"), 5);
+    settings.insert(QStringLiteral("lostThreshold"), 1);
     QVERIFY(m_viewModel->setRedundancySettings(settings));
     // 后端直接改的配置要让卡片重新回填（等同于用户改完后重新打开卡片）。
     QVERIFY(QMetaObject::invokeMethod(card, "loadValues"));
     QTest::qWait(200);
 
     // 失联判定阈值：表单回填与后端一致。
-    QCOMPARE(thresholdSpin->property("value").toInt(), 5);
-    QCOMPARE(m_viewModel->redundancySettings().value(QStringLiteral("lostThreshold")).toInt(), 5);
-    // 状态行能看到角色与任期。
-    QTRY_VERIFY(statusText->property("text").toString().contains(QStringLiteral("从机")));
-    QVERIFY(statusText->property("text").toString().contains(QStringLiteral("任期")));
+    QCOMPARE(thresholdSpin->property("value").toInt(), 1);
+    QCOMPARE(m_viewModel->redundancySettings().value(QStringLiteral("lostThreshold")).toInt(), 1);
+    // 启动角色来自配置项：单选框停在从机。
+    QVERIFY(slaveRadio->property("checked").toBool());
+    QVERIFY(!masterRadio->property("checked").toBool());
 
-    // 改阈值：即时生效并写入程序配置文件。
+    // 主机不可达：从机接管升主，当前角色变成主机，启动角色不变。
+    QTRY_VERIFY_WITH_TIMEOUT(
+        statusText->property("text").toString().contains(QStringLiteral("主机（启动角色：从机）")),
+        8000);
+    QVERIFY(statusText->property("text").toString().contains(QStringLiteral("已接管主机")));
+    // 启动角色不被接管改写：单选框仍在从机。
+    QVERIFY(slaveRadio->property("checked").toBool());
+    // 配置文件里：启动角色仍是 slave，只有任期号 +1。
+    QCOMPARE(readRedundancyConfig().value(QStringLiteral("mode")).toString(), QStringLiteral("slave"));
+    QCOMPARE(readRedundancyConfig().value(QStringLiteral("epoch")).toInt(), 1);
+
+    // 改阈值：即时生效并写入程序配置文件，且不动启动角色。
     QVERIFY(thresholdSpin->setProperty("value", 8));
     QVERIFY(QMetaObject::invokeMethod(card, "apply"));
     QTest::qWait(200);
     QCOMPARE(m_viewModel->redundancySettings().value(QStringLiteral("lostThreshold")).toInt(), 8);
-
-    const QString configPath = m_viewModel->redundancyConfigPath();
-    auto readRedundancyConfig = [&configPath]() {
-        QFile file(configPath);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-            return QJsonObject();
-        return QJsonDocument::fromJson(file.readAll()).object()
-                   .value(QStringLiteral("redundancy")).toObject();
-    };
     QCOMPARE(readRedundancyConfig().value(QStringLiteral("lostThreshold")).toInt(), 8);
+    QCOMPARE(readRedundancyConfig().value(QStringLiteral("mode")).toString(), QStringLiteral("slave"));
 
-    // 后端角色变成主机（模拟接管升主）：卡片里的单选框要自己回填成主机。
+    // 显式改成主机：启动角色与单选框一起变。
     QVariantMap promote;
     promote.insert(QStringLiteral("mode"), QStringLiteral("master"));
     QVERIFY(m_viewModel->setRedundancySettings(promote));
     QTRY_VERIFY_WITH_TIMEOUT(masterRadio->property("checked").toBool(), 4000);
     QVERIFY(!slaveRadio->property("checked").toBool());
+    QCOMPARE(readRedundancyConfig().value(QStringLiteral("mode")).toString(), QStringLiteral("master"));
 
     // 复位：关掉热备。
     QVariantMap reset;

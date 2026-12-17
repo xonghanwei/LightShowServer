@@ -186,6 +186,10 @@ public:
     bool applyRedundancySettings(const RedundancySettings &settings, QString *error = nullptr);
     /** 热备状态描述（界面显示）。 */
     QString redundancyStatus() const;
+    /** 运行时角色（当前是主机还是从机）：接管升主后与配置项里的启动角色可能不同。 */
+    bool isRedundancyMaster() const;
+    /** 运行时任期号：接管一次 +1，跨重启保持递增。 */
+    int redundancyEpoch() const;
     /**
      * 保存项目：每次保存都刷新项目的「更新时间」，
      * 「创建时间」在项目首次落盘时确定，之后不再变化。
@@ -285,8 +289,8 @@ private:
     void configureRedundancy();
     /** 接管演出：本地没在跑时从主机最后的位置接着演；已在跑则保持运行。 */
     void takeoverShow();
-    /** 把当前角色与任期写回程序配置文件：下次启动按新角色进入。 */
-    void persistRedundancyRole(bool isMaster);
+    /** 把当前任期号写回程序配置文件（启动角色不在这里改）。 */
+    void persistRedundancyState();
     /** 心跳里带本地状态：演出是否在跑、项目标识。 */
     void updateRedundancyLocalState();
 
