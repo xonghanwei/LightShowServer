@@ -1,0 +1,137 @@
+#include "lightshow/Registry.h"
+
+#include "lightshow/Event.h"
+#include "lightshow/Queue.h"
+
+#include <QJsonArray>
+
+namespace ls {
+
+ShowTypeRegistry &ShowTypeRegistry::instance()
+{
+    static ShowTypeRegistry self;
+    return self;
+}
+
+void ShowTypeRegistry::registerType(const ShowTypeDescriptor &descriptor)
+{
+    if (!descriptor.valid())
+        return;
+    m_types.insert(descriptor.id, descriptor);
+}
+
+void ShowTypeRegistry::unregisterType(const QString &typeId)
+{
+    auto builtin = m_builtins.constFind(typeId);
+    if (builtin != m_builtins.constEnd()) {
+        m_types.insert(typeId, builtin.value());
+        return;
+    }
+    m_types.remove(typeId);
+}
+
+bool ShowTypeRegistry::isCompatible(const QString &queueTypeId, const QString &eventTypeId) const
+{
+    if (queueTypeId.isEmpty() || eventTypeId.isEmpty())
+        return false;
+    if (queueTypeId == eventTypeId)
+        return true;
+    auto it = m_types.constFind(queueTypeId);
+    if (it == m_types.constEnd())
+        return false;
+    return it.value().allowedEventTypes.contains(eventTypeId);
+}
+
+std::unique_ptr<IQueue> ShowTypeRegistry::createQueue(const QString &typeId) const
+{
+    auto it = m_types.constFind(typeId);
+    if (it == m_types.constEnd() || !it.value().queueFactory)
+        return nullptr;
+    return it.value().queueFactory();
+}
+
+std::unique_ptr<IEvent> ShowTypeRegistry::createEvent(const QString &typeId) const
+{
+    auto it = m_types.constFind(typeId);
+    if (it == m_types.constEnd() || !it.value().eventFactory)
+        return nullptr;
+    return it.value().eventFactory();
+}
+
+QStringList ShowTypeRegistry::typeIds() const
+{
+    return m_types.keys();
+}
+
+ShowTypeDescriptor ShowTypeRegistry::descriptor(const QString &typeId) const
+{
+    auto it = m_types.constFind(typeId);
+    return it == m_types.constEnd() ? ShowTypeDescriptor() : it.value();
+}
+
+QString ShowTypeRegistry::displayName(const QString &typeId) const
+{
+    const ShowTypeDescriptor d = descriptor(typeId);
+    return d.valid() ? d.name : typeId;
+}
+
+QColor ShowTypeRegistry::color(const QString &typeId) const
+{
+    const ShowTypeDescriptor d = descriptor(typeId);
+    return d.valid() ? d.color : QColor("#9E9E9E");
+}
+
+namespace {
+
+template <class QueueT, class EventT>
+ShowTypeDescriptor makeDescriptor(ShowTypeId id)
+{
+    ShowTypeDescriptor d;
+    d.id = showTypeIdToString(id);
+    d.name = showTypeDisplayName(id);
+    d.category = showTypeCategory(id);
+    d.color = defaultColorFor(id);
+    d.queueFactory = []() -> std::unique_ptr<IQueue> { return std::make_unique<QueueT>(); };
+    d.eventFactory = []() -> std::unique_ptr<IEvent> { return std::make_unique<EventT>(); };
+    QJsonObject schema;
+    schema.insert(QStringLiteral("type"), d.id);
+    QStringList fields = { QStringLiteral("name"), QStringLiteral("color"),
+                           QStringLiteral("timeMs"), QStringLiteral("targetPoint"),
+                           QStringLiteral("action"), QStringLiteral("value") };
+    fields << uiPropertyFields();
+    schema.insert(QStringLiteral("fields"), QJsonArray::fromStringList(fields));
+    d.propertySchema = schema;
+    d.queueUi = defaultQueueUi(d.id);
+    d.eventUi = defaultEventUi(d.id);
+    return d;
+}
+
+} // namespace
+
+void ShowTypeRegistry::registerBuiltins()
+{
+    auto add = [this](const ShowTypeDescriptor &d) {
+        if (!m_builtins.contains(d.id))
+            m_builtins.insert(d.id, d);
+        if (!m_types.contains(d.id))
+            registerType(d);
+    };
+
+    add(makeDescriptor<AudioVideoQueue, AudioVideoEvent>(ShowTypeId::AudioVideo));
+    add(makeDescriptor<PowerQueue, PowerEvent>(ShowTypeId::Power));
+    add(makeDescriptor<LightQueue, LightEvent>(ShowTypeId::Light));
+    add(makeDescriptor<SoundQueue, SoundEvent>(ShowTypeId::Sound));
+    add(makeDescriptor<LaserQueue, LaserEvent>(ShowTypeId::Laser));
+    add(makeDescriptor<MechanicalQueue, MechanicalEvent>(ShowTypeId::Mechanical));
+    add(makeDescriptor<WaterQueue, WaterEvent>(ShowTypeId::Water));
+    add(makeDescriptor<LedScreenQueue, LedScreenEvent>(ShowTypeId::LedScreen));
+    add(makeDescriptor<CustomQueue, CustomEvent>(ShowTypeId::Custom));
+
+    // 示例扩展：LED 屏队列允许电源事件（开关屏）；可通过 descriptor 机制继续扩展。
+    ShowTypeDescriptor led = descriptor(showTypeIdToString(ShowTypeId::LedScreen));
+    led.allowedEventTypes.insert(showTypeIdToString(ShowTypeId::Power));
+    m_builtins.insert(led.id, led);
+    registerType(led);
+}
+
+} // namespace ls

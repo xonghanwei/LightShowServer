@@ -1,0 +1,2 @@
+add_point_table_plugin(ls_points_standard standard_plugin.cpp)
+add_point_table_plugin(ls_points_demo demo_point_table_plugin.cpp)

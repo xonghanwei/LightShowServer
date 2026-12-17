@@ -1,0 +1,201 @@
+#ifndef LS_APPLICATION_H
+#define LS_APPLICATION_H
+
+#include "Clock.h"
+#include "Control.h"
+#include "Gateway.h"
+#include "Project.h"
+#include "Queue.h"
+#include "Timeline.h"
+
+#include <QByteArray>
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QThread>
+#include <QTimer>
+#include <QVariantMap>
+
+#include <memory>
+#include <vector>
+
+namespace ls {
+
+/**
+ * 队列运行时：把队列对象移入独立 QThread，时钟 tick 与事件触发都在该线程执行。
+ * 队列的开始/停止/时间信号来自项目定时器（Project），跨线程用队列连接投递。
+ */
+class QueueRuntime : public QObject {
+    Q_OBJECT
+public:
+    explicit QueueRuntime(std::unique_ptr<IQueue> queue, Project *project, QObject *parent = nullptr);
+    ~QueueRuntime() override;
+
+    void start();
+    void stop();
+    bool isRunning() const { return m_running; }
+    IQueue *queue() const { return m_queue.get(); }
+    /** 所属项目：队列的信号来源。 */
+    Project *project() const { return m_project; }
+    void setProject(Project *project);
+
+signals:
+    void eventTriggered(const QString &eventId, const ls::EventPayload &payload);
+
+private:
+    std::unique_ptr<IQueue> m_queue;
+    QueueBase *m_base = nullptr;
+    Project *m_project = nullptr;
+    QThread *m_thread = nullptr;
+    bool m_running = false;
+};
+
+/** 双机热备基础：心跳、角色选举、主备切换。 */
+class RedundancyPeer : public QObject {
+    Q_OBJECT
+public:
+    explicit RedundancyPeer(QObject *parent = nullptr);
+
+    void configure(const QString &nodeId, int priority, const QString &peer);
+    void start();
+    void stop();
+    bool isMaster() const { return m_master; }
+    void setLocalClockMs(qint64 ms) { m_localClockMs = ms; }
+
+    void onPeerHeartbeat(const QByteArray &line);
+
+signals:
+    void roleChanged(bool isMaster);
+    void heartbeatReady(const QByteArray &line);
+
+private slots:
+    void onTimeout();
+
+private:
+    void setMaster(bool master);
+
+    QTimer m_timer;
+    QString m_nodeId = QStringLiteral("A");
+    int m_priority = 1;
+    QString m_peer;
+    qint64 m_localClockMs = 0;
+    bool m_master = true;
+    int m_missed = 0;
+    QString m_peerNodeId;
+    int m_peerPriority = -1;
+};
+
+/**
+ * 应用门面：项目装载、时钟控制、外部控制、网关调度、双机热备。
+ */
+class ShowApplication : public QObject {
+    Q_OBJECT
+public:
+    explicit ShowApplication(QObject *parent = nullptr);
+    ~ShowApplication() override;
+
+    bool loadProject(const QString &path, QString *error = nullptr);
+    /**
+     * 保存项目：每次保存都刷新项目的「更新时间」，
+     * 「创建时间」在项目首次落盘时确定，之后不再变化。
+     */
+    bool saveProject(const QString &path, QString *error = nullptr);
+
+    /** 新建空白项目（含一个本地网关），供 UI 从零编辑。 */
+    bool newProject(const QString &name, QString *error = nullptr);
+
+    /** 关闭项目：清除项目属性并清空队列，回到未打开项目的状态。 */
+    void closeProject();
+
+    const Project *project() const { return m_project.get(); }
+    ClockController *clock() { return &m_clock; }
+    TimelineController *timeline() { return &m_timeline; }
+    QList<IGateway *> gateways() const { return m_gateways; }
+
+    /** 已加载队列（所有权在运行时中）；UI 只在停止状态下修改。 */
+    QList<IQueue *> queues() const;
+    IQueue *findQueueObject(const QString &queueId) const;
+    bool isRunning() const { return m_showRunning; }
+
+    bool addQueue(std::unique_ptr<IQueue> queue, QString *error = nullptr);
+    bool removeQueue(const QString &queueId, QString *error = nullptr);
+    bool moveQueue(const QString &queueId, int delta, QString *error = nullptr);
+
+    /** 测试注入网关（不拥有所有权）。 */
+    void registerGateway(IGateway *gateway);
+
+    /** 应用新的网关配置（新增/修改/删除），重建运行时网关。 */
+    bool applyGateways(const QList<GatewaySpec> &specs, QString *error = nullptr);
+
+    bool startControl(const QString &url, QString *error = nullptr);
+    void stopControl();
+
+    void startShow();
+    void pauseShow();
+    void stopShow();
+    void seek(qint64 ms);
+
+    /** 队列使能状态：切换后该队列才会按时间触发事件。 */
+    void setQueueEnabled(const QString &queueId, bool enabled);
+
+    /** 队列名称（UI 中可编辑）。 */
+    void setQueueName(const QString &queueId, const QString &name);
+
+    /** 项目卡片属性：名称、时间制。 */
+    void setProjectName(const QString &name);
+    void setProjectTimeFormat(const QString &format);
+
+    /** 开始/结束表演时间（当日 0 点起的毫秒，-1 表示未设置）。 */
+    void setProjectShowTimes(qint64 startMs, qint64 endMs);
+
+    /**
+     * 批量写入项目属性：key 与属性 schema 一致，
+     * schema 里新增的普通属性也能直接写入。
+     */
+    void setProjectProperties(const QVariantMap &changes);
+
+    /** 项目 UI 属性（与队列/事件同一套可视属性）。 */
+    void setProjectUi(const UiVisualSpec &spec);
+    ControlResponse handleControl(const ControlRequest &request);
+
+public slots:
+    void onControlRequest(const ls::ControlRequest &request);
+    void onPeerHeartbeat(const QByteArray &line);
+
+signals:
+    void logMessage(int level, const QString &message);
+    void statusChanged();
+    void eventDispatched(const QString &eventId, const ls::CommandResult &result);
+
+private:
+    void dispatchEvent(const QString &queueId, const QString &eventId, const EventPayload &payload);
+    /**
+     * 把项目的开始/停止/时间信号同时分发给时间轴与所有当前队列。
+     * 时间轴在主线程（直接连接）；队列在各自线程（队列连接投递）。
+     */
+    void connectProjectSignals(Project *project);
+    /** 网关归属项目：解析本次下发使用的网关（项目内第一个启用的网关）。 */
+    IGateway *resolveGateway() const;
+    /** 按网关配置创建运行时网关（含点表插件与协议适配器）。 */
+    std::unique_ptr<ModbusGateway> createRuntimeGateway(
+        const GatewaySpec &spec, const QHash<QString, ControlPointTable> *methodTables,
+        QString *error = nullptr);
+    void clearRuntime();
+    /** 把项目表演区间同步给所有队列，供触发门禁与 UI 灰显保持一致。 */
+    void syncShowWindowToQueues();
+    void configureRedundancy();
+
+    std::unique_ptr<Project> m_project;
+    ClockController m_clock;
+    TimelineController m_timeline;
+    std::vector<std::unique_ptr<QueueRuntime>> m_runtimes;
+    std::vector<std::unique_ptr<IGateway>> m_ownedGateways;
+    QList<IGateway *> m_gateways;
+    std::vector<std::unique_ptr<IControlServer>> m_controlServers;
+    RedundancyPeer m_redundancy;
+    bool m_showRunning = false;
+};
+
+} // namespace ls
+
+#endif // LS_APPLICATION_H

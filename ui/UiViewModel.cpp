@@ -1,0 +1,1341 @@
+#include "UiViewModel.h"
+
+#include "lightshow/Registry.h"
+#include "lightshow/Timeline.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QSettings>
+#include <QTextStream>
+#include <QTime>
+
+#include <algorithm>
+
+namespace {
+
+QVariantMap eventPayloadFields(const ls::EventPayload &payload)
+{
+    QVariantMap result;
+    result.insert(QStringLiteral("method"), payload.method);
+    result.insert(QStringLiteral("methodSlot"), payload.methodSlot);
+    result.insert(QStringLiteral("targetPoint"), payload.targetPoint);
+    result.insert(QStringLiteral("action"), ls::pointActionToString(payload.action));
+    result.insert(QStringLiteral("value"), payload.value);
+    result.insert(QStringLiteral("delayMs"), payload.delayMs);
+    return result;
+}
+
+/** 网关连接参数：按 uplinkType 分组取，兼容扁平结构。 */
+QVariantMap gatewayUplinkParams(const ls::GatewaySpec &gateway)
+{
+    QVariantMap params = gateway.uplinkParams.value(gateway.uplinkType).toMap();
+    if (params.isEmpty() && gateway.uplinkParams.contains(QStringLiteral("host")))
+        params = gateway.uplinkParams;
+    return params;
+}
+
+/** 网关配置项（供配置窗口编辑）。 */
+QVariantMap gatewayConfigMap(const ls::GatewaySpec &gateway)
+{
+    const QVariantMap params = gatewayUplinkParams(gateway);
+    QVariantMap map;
+    map.insert(QStringLiteral("id"), gateway.id);
+    map.insert(QStringLiteral("name"), gateway.name);
+    map.insert(QStringLiteral("number"), gateway.number);
+    map.insert(QStringLiteral("enabled"), gateway.enabled);
+    map.insert(QStringLiteral("protocol"), gateway.protocol);
+    map.insert(QStringLiteral("uplinkType"), gateway.uplinkType.isEmpty()
+                                                   ? gateway.protocol : gateway.uplinkType);
+    map.insert(QStringLiteral("host"), params.value(QStringLiteral("host")).toString());
+    map.insert(QStringLiteral("port"), params.value(QStringLiteral("port")).toInt());
+    map.insert(QStringLiteral("username"), params.value(QStringLiteral("username")).toString());
+    map.insert(QStringLiteral("password"), params.value(QStringLiteral("password")).toString());
+    map.insert(QStringLiteral("topic"), params.value(QStringLiteral("topic")).toString());
+    return map;
+}
+
+/** 刻度是否一致：只有真正变化时才重建界面上的刻度元素。 */
+bool sameTicks(const QVector<ls::TimelineTick> &left, const QVector<ls::TimelineTick> &right)
+{
+    if (left.size() != right.size())
+        return false;
+    for (int i = 0; i < left.size(); ++i) {
+        const ls::TimelineTick &a = left.at(i);
+        const ls::TimelineTick &b = right.at(i);
+        if (a.level != b.level || a.timeMs != b.timeMs || a.weight != b.weight
+            || a.lengthPx != b.lengthPx || a.widthPx != b.widthPx || a.label != b.label
+            || !qFuzzyCompare(a.positionPx, b.positionPx)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+UiViewModel::UiViewModel(QObject *parent)
+    : QObject(parent)
+{
+    m_refreshTimer.setInterval(200);
+    connect(&m_refreshTimer, &QTimer::timeout, this, &UiViewModel::onRefreshTimer);
+    connect(&m_app, &ls::ShowApplication::statusChanged, this, &UiViewModel::onCoreStatus);
+    connect(&m_app, &ls::ShowApplication::logMessage, this, &UiViewModel::onCoreLog);
+    connect(m_app.clock(), &ls::ClockController::tick, this, &UiViewModel::onClockTick);
+    connect(m_app.timeline(), &ls::ITimeline::configChanged,
+            this, &UiViewModel::onTimelineConfigChanged);
+    connect(m_app.timeline(), &ls::ITimeline::windowChanged,
+            this, &UiViewModel::onTimelineConfigChanged);
+    connect(m_app.timeline(), &ls::ITimeline::currentTimeChanged,
+            this, &UiViewModel::onTimelineConfigChanged);
+    m_refreshTimer.start();
+    loadDefaultDirectory();
+    refreshAll();
+}
+
+QString UiViewModel::projectName() const
+{
+    return m_app.project() ? m_app.project()->meta.name : QStringLiteral("未加载项目");
+}
+
+QString UiViewModel::status() const
+{
+    if (!m_app.project())
+        return QStringLiteral("未加载项目");
+    return running() ? QStringLiteral("运行中") : QStringLiteral("已停止");
+}
+
+bool UiViewModel::running() const
+{
+    return m_app.isRunning();
+}
+
+void UiViewModel::onCoreStatus()
+{
+    refreshAll();
+}
+
+void UiViewModel::onCoreLog(int level, const QString &message)
+{
+    static const char *levels[] = { "D", "I", "W", "E", "F" };
+    const QString tag = level >= 0 && level < 5
+                      ? QString::fromLatin1(levels[level]) : QStringLiteral("I");
+    m_logLines.append(QStringLiteral("[%1] %2").arg(tag, message));
+    if (m_logLines.size() > 500)
+        m_logLines.remove(0, m_logLines.size() - 500);
+    emit logChanged();
+}
+
+void UiViewModel::onClockTick(qint64 nowMs, qint64 prevMs)
+{
+    Q_UNUSED(nowMs)
+    Q_UNUSED(prevMs)
+    if (m_lastTimelineRefresh.elapsed() >= 80)
+        refreshTimeline();
+}
+
+void UiViewModel::onTimelineConfigChanged()
+{
+    refreshTimeline();
+    refreshQueues();
+}
+
+void UiViewModel::onRefreshTimer()
+{
+    refreshTimeline();
+    refreshQueues();
+}
+
+void UiViewModel::refreshAll()
+{
+    refreshPalette();
+    refreshTimeline();
+    refreshProjectInfo();
+    refreshQueues();
+    emit statusChanged();
+}
+
+void UiViewModel::refreshTimeline()
+{
+    m_lastTimelineRefresh.restart();
+    const ls::TimelineSnapshot snapshot = m_app.timeline()->snapshot();
+    QVariantMap map;
+    map.insert(QStringLiteral("mode"), ls::timelineModeToString(snapshot.config.mode));
+    map.insert(QStringLiteral("modeName"), ls::timelineModeDisplayName(snapshot.config.mode));
+    map.insert(QStringLiteral("currentMs"), snapshot.currentMs);
+    map.insert(QStringLiteral("durationMs"), snapshot.config.durationMs);
+    map.insert(QStringLiteral("windowStartMs"), snapshot.config.windowStartMs);
+    map.insert(QStringLiteral("progressRatio"), snapshot.progressRatio);
+    map.insert(QStringLiteral("pixelsPerMinute"), snapshot.pixelsPerMinute);
+    map.insert(QStringLiteral("contentWidthPx"), snapshot.contentWidthPx);
+    map.insert(QStringLiteral("zoom"), snapshot.config.zoom);
+    map.insert(QStringLiteral("background"), snapshot.config.style.background.name());
+    // 表演起止时间：时间轴是整天 24 小时制，演出时刻要加上开始时间才是轴上时刻。
+    map.insert(QStringLiteral("showStartMs"), showStartMs());
+    map.insert(QStringLiteral("showEndMs"), showEndMs());
+    map.insert(QStringLiteral("currentAbsoluteMs"), snapshot.currentMs + showStartMs());
+    m_timeline = map;
+
+    // 刻度只在真正变化时重建：播放头每 80ms 刷新一次，若每次都重建刻度数组，
+    // 界面上的刻度元素会被反复销毁重建，缩放与播放都会明显卡顿。
+    if (!sameTicks(snapshot.ticks, m_tickCache)) {
+        m_tickCache = snapshot.ticks;
+        QVariantList ticks;
+        QVariantList labels;
+        ticks.reserve(snapshot.ticks.size());
+        // 所有标签共用一个高度基准（统一放在最高的刻度线之上），
+        // 否则标签会落在不同刻度级别上，高低错落、看起来参差不齐。
+        const ls::TimelineStyle &style = snapshot.config.style;
+        const int labelAnchorPx = qMax(qMax(style.hour.lengthPx + 4,
+                                            style.minute.lengthPx + 6),
+                                      style.second.lengthPx + 4);
+        for (const ls::TimelineTick &tick : snapshot.ticks) {
+            const ls::TimelineTickLevelStyle *tickStyle = &style.minute;
+            if (tick.level == ls::TimelineTickLevel::Hour)
+                tickStyle = &style.hour;
+            else if (tick.level == ls::TimelineTickLevel::Second)
+                tickStyle = &style.second;
+
+            QVariantMap tickMap;
+            tickMap.insert(QStringLiteral("positionPx"), tick.positionPx);
+            tickMap.insert(QStringLiteral("label"), tick.label);
+            tickMap.insert(QStringLiteral("level"), ls::timelineTickLevelToString(tick.level));
+            tickMap.insert(QStringLiteral("color"), tickStyle->color.name());
+            tickMap.insert(QStringLiteral("widthPx"), tick.widthPx);
+            tickMap.insert(QStringLiteral("lengthPx"), tick.lengthPx);
+            tickMap.insert(QStringLiteral("weight"), tick.weight);
+            tickMap.insert(QStringLiteral("fontSize"), tickStyle->labelFontSize);
+            ticks.append(tickMap);
+            // 带标签的刻度单独成表：界面只为标签创建文本元素，避免每个刻度都多一个文本。
+            if (!tick.label.isEmpty()) {
+                QVariantMap labelMap;
+                labelMap.insert(QStringLiteral("positionPx"), tick.positionPx);
+                labelMap.insert(QStringLiteral("label"), tick.label);
+                labelMap.insert(QStringLiteral("color"), tickStyle->color.name());
+                labelMap.insert(QStringLiteral("fontSize"), tickStyle->labelFontSize);
+                labelMap.insert(QStringLiteral("lengthPx"), labelAnchorPx);
+                labels.append(labelMap);
+            }
+        }
+        m_ticks = ticks;
+        m_tickLabels = labels;
+        emit ticksChanged();
+    }
+    emit timelineChanged();
+}
+
+bool UiViewModel::hasProject() const
+{
+    return m_app.project() != nullptr;
+}
+
+qint64 UiViewModel::showStartMs() const
+{
+    // 表演开始时间：时间轴上的绝对起点（未设置时按 0 处理，即与演出起点重合）。
+    const ls::Project *project = m_app.project();
+    if (!project || project->meta.showStartMs < 0)
+        return 0;
+    return project->meta.showStartMs;
+}
+
+qint64 UiViewModel::showEndMs() const
+{
+    // 表演结束时间：演出区间的终点（未设置时返回 -1，界面不限制进度条）。
+    const ls::Project *project = m_app.project();
+    if (!project || project->meta.showEndMs < 0)
+        return -1;
+    return project->meta.showEndMs;
+}
+
+void UiViewModel::refreshProjectInfo()
+{
+    QVariantMap info;
+    const ls::Project *project = m_app.project();
+    info.insert(QStringLiteral("name"), project ? project->meta.name : QString());
+    info.insert(QStringLiteral("timeFormat"),
+                project ? project->meta.timeFormat : QStringLiteral("24h"));
+    // 创建时间与更新时间：系统维护，卡片与属性页只读显示。
+    const QDateTime createdTime = project ? project->meta.createdTime : QDateTime();
+    const QDateTime updatedTime = project ? project->meta.updatedTime : QDateTime();
+    info.insert(QStringLiteral("createdTimeText"),
+                createdTime.isValid() ? createdTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+                                      : QString());
+    info.insert(QStringLiteral("updatedTimeText"),
+                updatedTime.isValid() ? updatedTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+                                      : QString());
+    info.insert(QStringLiteral("createdTimeValid"), createdTime.isValid());
+    info.insert(QStringLiteral("updatedTimeValid"), updatedTime.isValid());
+    info.insert(QStringLiteral("configFile"), project ? project->meta.configFile : QString());
+
+    QVariantList gateways;
+    if (project) {
+        for (const ls::GatewaySpec &gateway : project->gateways) {
+            const QVariantMap uplink = gatewayUplinkParams(gateway);
+            QVariantMap map;
+            map.insert(QStringLiteral("id"), gateway.id);
+            map.insert(QStringLiteral("name"), gateway.name);
+            map.insert(QStringLiteral("protocol"), gateway.protocol);
+            map.insert(QStringLiteral("enabled"), gateway.enabled);
+            map.insert(QStringLiteral("host"), uplink.value(QStringLiteral("host")).toString());
+            map.insert(QStringLiteral("port"), uplink.value(QStringLiteral("port")).toInt());
+            map.insert(QStringLiteral("username"), uplink.value(QStringLiteral("username")).toString());
+            map.insert(QStringLiteral("topic"), uplink.value(QStringLiteral("topic")).toString());
+            map.insert(QStringLiteral("downlinkCount"), gateway.downlinkPorts.size());
+            gateways.append(map);
+        }
+    }
+    info.insert(QStringLiteral("gateways"), gateways);
+
+    const ls::UiVisualSpec ui = project ? project->uiSnapshot() : ls::UiVisualSpec();
+    QVariantMap uiMap;
+    uiMap.insert(QStringLiteral("color"), ui.color.name());
+    uiMap.insert(QStringLiteral("background"), ui.background.name());
+    uiMap.insert(QStringLiteral("borderColor"), ui.borderColor.name());
+    uiMap.insert(QStringLiteral("textColor"), ui.textColor.name());
+    uiMap.insert(QStringLiteral("widthPx"), ui.sizePx.width());
+    uiMap.insert(QStringLiteral("heightPx"), ui.sizePx.height());
+    uiMap.insert(QStringLiteral("radiusPx"), ui.radiusPx);
+    uiMap.insert(QStringLiteral("fontSize"), ui.fontSize);
+    uiMap.insert(QStringLiteral("visible"), ui.visible);
+    info.insert(QStringLiteral("ui"), uiMap);
+
+    m_projectInfo = info;
+    emit projectInfoChanged();
+}
+
+void UiViewModel::refreshPalette()
+{
+    QVariantList palette;
+    const QStringList ids = ls::ShowTypeRegistry::instance().typeIds();
+    for (const QString &typeId : ids) {
+        const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
+        if (!descriptor.valid())
+            continue;
+        QVariantMap item;
+        item.insert(QStringLiteral("typeId"), typeId);
+        item.insert(QStringLiteral("name"), descriptor.name);
+        item.insert(QStringLiteral("color"), descriptor.color.name());
+        item.insert(QStringLiteral("pluginId"), descriptor.pluginId);
+        item.insert(QStringLiteral("category"), descriptor.category);
+        item.insert(QStringLiteral("widthPx"), descriptor.eventUi.sizePx.width());
+        item.insert(QStringLiteral("heightPx"), descriptor.eventUi.sizePx.height());
+        item.insert(QStringLiteral("allowedEventTypes"),
+                    QJsonArray::fromStringList(descriptor.allowedEventTypes.values()).toVariantList());
+        palette.append(item);
+    }
+    m_palette = palette;
+    emit paletteChanged();
+}
+
+QVariantMap UiViewModel::eventToMap(ls::IEvent *event, double pixelsPerMinute) const
+{
+    QVariantMap map;
+    if (!event)
+        return map;
+    const ls::UiVisualSpec ui = event->uiSnapshot();
+    map.insert(QStringLiteral("id"), event->id());
+    map.insert(QStringLiteral("name"), event->name());
+    map.insert(QStringLiteral("typeId"), event->typeId());
+    map.insert(QStringLiteral("color"), event->color().name());
+    map.insert(QStringLiteral("timeMs"), event->triggerTimeMs());
+    map.insert(QStringLiteral("enabled"), event->enabled());
+    map.insert(QStringLiteral("triggerable"), event->triggerable());
+    // 事件时间是相对表演起点的码；队列轨道按这个坐标系排布（轨道左端 = 演出起点）。
+    // 轴上的绝对时刻单独给出，供需要 24 小时制定位的地方使用。
+    map.insert(QStringLiteral("absoluteTimeMs"), event->triggerTimeMs() + showStartMs());
+    map.insert(QStringLiteral("xPx"), event->triggerTimeMs() / 60000.0 * pixelsPerMinute);
+    map.insert(QStringLiteral("widthPx"), ui.sizePx.width());
+    map.insert(QStringLiteral("heightPx"), ui.sizePx.height());
+    map.insert(QStringLiteral("background"), ui.background.name());
+    map.insert(QStringLiteral("borderColor"), ui.borderColor.name());
+    map.insert(QStringLiteral("textColor"), ui.textColor.name());
+    map.insert(QStringLiteral("fontSize"), ui.fontSize);
+    map.insert(QStringLiteral("shape"), ls::uiShapeToString(ui.shape));
+    map.insert(QStringLiteral("toolTip"), ui.toolTip);
+    const QVariantMap payload = eventPayloadFields(event->payload());
+    for (auto it = payload.cbegin(); it != payload.cend(); ++it)
+        map.insert(it.key(), it.value());
+    return map;
+}
+
+void UiViewModel::refreshQueues()
+{
+    const double pixelsPerMinute = m_timeline.value(QStringLiteral("pixelsPerMinute")).toDouble();
+    QVariantList queues;
+    for (ls::IQueue *queue : m_app.queues()) {
+        if (!queue)
+            continue;
+        const ls::UiVisualSpec ui = queue->uiSnapshot();
+        const ls::QueueSnapshot snapshot = queue->snapshot();
+        QVariantMap queueMap;
+        queueMap.insert(QStringLiteral("id"), queue->id());
+        queueMap.insert(QStringLiteral("name"), queue->name());
+        queueMap.insert(QStringLiteral("typeId"), queue->typeId());
+        queueMap.insert(QStringLiteral("color"), queue->color().name());
+        queueMap.insert(QStringLiteral("enabled"), queue->enabled());
+        queueMap.insert(QStringLiteral("widthPx"), ui.sizePx.width());
+        queueMap.insert(QStringLiteral("heightPx"), ui.sizePx.height());
+        queueMap.insert(QStringLiteral("background"), ui.background.name());
+
+        QVariantList events;
+        for (ls::IEvent *event : queue->events()) {
+            QVariantMap eventMap = eventToMap(event, pixelsPerMinute);
+            bool triggered = false;
+            for (const ls::EventSnapshot &eventSnapshot : snapshot.events) {
+                if (eventSnapshot.id == event->id()) {
+                    triggered = eventSnapshot.triggered;
+                    break;
+                }
+            }
+            eventMap.insert(QStringLiteral("triggered"), triggered);
+            events.append(eventMap);
+        }
+        queueMap.insert(QStringLiteral("events"), events);
+        queues.append(queueMap);
+    }
+    // 内容没有变化时不重建界面：播放过程中定时刷新若每次都重建队列卡片，
+    // 会让卡片上的事件元素反复销毁重建，造成卡顿。
+    if (queues == m_queues)
+        return;
+    m_queues = queues;
+    emit queuesChanged();
+}
+
+void UiViewModel::setError(const QString &message)
+{
+    m_lastError = message;
+    emit errorChanged();
+    if (!message.isEmpty())
+        onCoreLog(3, message);
+}
+
+bool UiViewModel::openProject(const QString &path)
+{
+    QString error;
+    if (!m_app.loadProject(path, &error)) {
+        setError(error);
+        return false;
+    }
+    m_lastError.clear();
+    emit errorChanged();
+    m_currentProjectPath = path;
+    refreshPalette();
+    refreshAll();
+    return true;
+}
+
+void UiViewModel::closeProject()
+{
+    // 关闭项目：属性与队列都由后端清掉，这里只负责收尾的界面刷新。
+    m_app.closeProject();
+    // 当前项目文件路径一起清掉：之后再保存会走另存为。
+    m_currentProjectPath.clear();
+    refreshAll();
+}
+
+bool UiViewModel::openProjectUrl(const QUrl &url)
+{
+    // 对话框只给路径，URL 转换与读取都在后端完成。
+    return openProject(localFilePath(url));
+}
+
+bool UiViewModel::saveProjectUrl(const QUrl &url)
+{
+    // 对话框只给路径，URL 转换与写盘都在后端完成。
+    return saveProject(localFilePath(url));
+}
+
+bool UiViewModel::saveProjectInDirectory(const QString &directory, const QString &fileName)
+{
+    // 目录与文件名由界面给出，路径拼接、后缀补全与写盘都在后端完成。
+    QString name = fileName.trimmed();
+    if (name.isEmpty()) {
+        setError(QStringLiteral("文件名不能为空"));
+        return false;
+    }
+    if (!name.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        name += QStringLiteral(".json");
+    const QDir dir(directory);
+    if (!dir.exists()) {
+        setError(QStringLiteral("目录不存在: ") + dir.absolutePath());
+        return false;
+    }
+    return saveProject(dir.absoluteFilePath(name));
+}
+
+bool UiViewModel::saveProject(const QString &path)
+{
+    QString error;
+    if (!m_app.saveProject(path, &error)) {
+        setError(error);
+        return false;
+    }
+    m_currentProjectPath = path;
+    // 保存刷新了项目的「更新时间」：卡片上的属性行立刻显示新的时间。
+    refreshProjectInfo();
+    onCoreLog(1, QStringLiteral("项目已保存: ") + path);
+    return true;
+}
+
+QVariantMap UiViewModel::listDirectory(const QString &path) const
+{
+    QVariantMap result;
+    const QString target = path.trimmed().isEmpty() ? defaultProjectDirectory() : path;
+    const QDir dir(target);
+
+    result.insert(QStringLiteral("path"), dir.absolutePath());
+    result.insert(QStringLiteral("name"),
+                  dir.dirName().isEmpty() ? dir.absolutePath() : dir.dirName());
+    result.insert(QStringLiteral("exists"), dir.exists());
+
+    QVariantList dirs;
+    QVariantList files;
+    result.insert(QStringLiteral("dirs"), dirs);
+    result.insert(QStringLiteral("files"), files);
+    if (!dir.exists())
+        return result;
+
+    // 上级目录：盘符根目录没有上级，这里保持指向自身。
+    const QString parent = QDir(dir.absoluteFilePath(QStringLiteral(".."))).absolutePath();
+    result.insert(QStringLiteral("parent"), parent);
+    result.insert(QStringLiteral("parentName"),
+                  QDir(parent).dirName().isEmpty() ? parent : QDir(parent).dirName());
+
+    const QStringList dirEntries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+    for (const QString &name : dirEntries) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("name"), name);
+        entry.insert(QStringLiteral("path"), dir.absoluteFilePath(name));
+        dirs.append(entry);
+    }
+    result.insert(QStringLiteral("dirs"), dirs);
+
+    const QStringList fileEntries =
+        dir.entryList(QStringList{QStringLiteral("*.json")},
+                      QDir::Files | QDir::NoDotAndDotDot | QDir::Readable);
+    for (const QString &name : fileEntries) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("name"), name);
+        entry.insert(QStringLiteral("path"), dir.absoluteFilePath(name));
+        files.append(entry);
+    }
+    result.insert(QStringLiteral("files"), files);
+    return result;
+}
+
+QVariantList UiViewModel::availableDrives() const
+{
+    QVariantList drives;
+    for (char letter = 'A'; letter <= 'Z'; ++letter) {
+        const QString root = QString(QLatin1Char(letter)) + QStringLiteral(":/");
+        const QFileInfo info(root);
+        if (!info.exists() || !info.isDir())
+            continue;
+        QVariantMap drive;
+        drive.insert(QStringLiteral("name"), QString(QLatin1Char(letter)) + QStringLiteral(":"));
+        drive.insert(QStringLiteral("path"), root);
+        drives.append(drive);
+    }
+    return drives;
+}
+
+QString UiViewModel::localFilePath(const QUrl &url) const
+{
+    if (url.isLocalFile())
+        return url.toLocalFile();
+    return url.toString();
+}
+
+QUrl UiViewModel::localFileUrl(const QString &path) const
+{
+    return QUrl::fromLocalFile(path);
+}
+
+QUrl UiViewModel::defaultProjectDirectoryUrl() const
+{
+    return QUrl::fromLocalFile(defaultProjectDirectory());
+}
+
+QUrl UiViewModel::defaultSaveFileUrl() const
+{
+    // 另存为的默认文件名取项目名；文件名里的非法字符换成下划线。
+    QString name = projectName().trimmed();
+    if (name.isEmpty())
+        name = QStringLiteral("project");
+    const QString illegal = QStringLiteral("\\/:*?\"<>|");
+    for (const QChar &ch : illegal)
+        name.replace(ch, QLatin1Char('_'));
+    return QUrl::fromLocalFile(
+        QDir(defaultProjectDirectory()).absoluteFilePath(name + QStringLiteral(".json")));
+}
+
+QString UiViewModel::configFilePath() const
+{
+    // 允许用环境变量指定配置文件位置（测试与多实例部署用）。
+    const QByteArray override = qgetenv("LIGHTSHOW_CONFIG");
+    if (!override.isEmpty())
+        return QString::fromLocal8Bit(override);
+    return QDir(QCoreApplication::applicationDirPath())
+        .absoluteFilePath(QStringLiteral("lightshow.ini"));
+}
+
+void UiViewModel::loadDefaultDirectory()
+{
+    QSettings settings(configFilePath(), QSettings::IniFormat);
+    const QString dir = settings.value(QStringLiteral("Projects/DefaultDirectory"))
+                            .toString().trimmed();
+    // 配置指向的目录不存在时忽略这条配置，回退到默认推导。
+    m_defaultDirectory = (!dir.isEmpty() && QFileInfo(dir).isDir()) ? dir : QString();
+}
+
+bool UiViewModel::setDefaultProjectDirectory(const QString &path)
+{
+    const QString dir = QDir(path).absolutePath();
+    if (!QFileInfo(dir).isDir())
+        return false;
+    // 直接写 ini 文件：带说明注释，用户可以手工打开修改。
+    QFile file(configFilePath());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    QTextStream out(&file);
+    out << "# LightShow 配置文件\n";
+    out << "# [Projects] DefaultDirectory = 项目文件默认保存目录（新建、打开、另存为都从这里开始）\n";
+    out << "[Projects]\n";
+    out << "DefaultDirectory=" << dir << "\n";
+    out.flush();
+    file.close();
+    m_defaultDirectory = dir;
+    return true;
+}
+
+bool UiViewModel::setDefaultProjectDirectoryUrl(const QUrl &url)
+{
+    // 对话框只给路径，URL 转换与写配置文件都在后端完成。
+    return setDefaultProjectDirectory(localFilePath(url));
+}
+
+QString UiViewModel::defaultProjectDirectory() const
+{
+    // 配置文件里的默认目录优先，其次当前项目所在目录，最后用户主目录。
+    if (!m_defaultDirectory.isEmpty())
+        return m_defaultDirectory;
+    if (!m_currentProjectPath.isEmpty())
+        return QFileInfo(m_currentProjectPath).absolutePath();
+    return QDir::homePath();
+}
+
+QString UiViewModel::currentProjectPath() const
+{
+    return m_currentProjectPath;
+}
+
+bool UiViewModel::newProject(const QString &name)
+{
+    QString error;
+    if (!m_app.newProject(name, &error)) {
+        setError(error);
+        return false;
+    }
+    refreshAll();
+    return true;
+}
+
+bool UiViewModel::start()
+{
+    m_app.startShow();
+    refreshAll();
+    return running();
+}
+
+void UiViewModel::stop()
+{
+    // 结束表演：真正停止，时钟保留当前时刻。
+    // 再次开始表演时核心会先把时钟对齐到表演开始时间，
+    // 进度因此从表演开始时间重新开始跑。
+    m_app.stopShow();
+    refreshAll();
+}
+
+void UiViewModel::seek(double ms)
+{
+    m_app.seek(static_cast<qint64>(ms));
+    refreshTimeline();
+}
+
+QVariantList UiViewModel::projectFields() const
+{
+    // 属性页字段清单来自项目的属性 schema：新建/编辑项目的属性页按它生成。
+    QVariantList fields;
+    const QJsonObject schema = ls::Project::propertySchema();
+    const QJsonArray schemaFields = schema.value(QStringLiteral("fields")).toArray();
+    for (const QJsonValue &value : schemaFields) {
+        const QJsonObject fieldObj = value.toObject();
+        QVariantMap field;
+        field.insert(QStringLiteral("key"), fieldObj.value(QStringLiteral("key")).toString());
+        field.insert(QStringLiteral("label"), fieldObj.value(QStringLiteral("label")).toString());
+        field.insert(QStringLiteral("type"), fieldObj.value(QStringLiteral("type")).toString());
+        QVariantList options;
+        const QJsonArray schemaOptions = fieldObj.value(QStringLiteral("options")).toArray();
+        for (const QJsonValue &optionValue : schemaOptions) {
+            const QJsonObject optionObj = optionValue.toObject();
+            QVariantMap option;
+            option.insert(QStringLiteral("value"), optionObj.value(QStringLiteral("value")).toString());
+            option.insert(QStringLiteral("label"), optionObj.value(QStringLiteral("label")).toString());
+            options.append(option);
+        }
+        field.insert(QStringLiteral("options"), options);
+        fields.append(field);
+    }
+    return fields;
+}
+
+QVariant UiViewModel::projectProperty(const QString &field) const
+{
+    const ls::Project *project = m_app.project();
+    if (!project)
+        return QVariant();
+    // 属性读写统一走项目自身的 schema 入口：以后新增属性无需改这里。
+    return project->propertyValue(field);
+}
+
+QVariantMap UiViewModel::defaultProjectProperties() const
+{
+    QVariantMap values;
+    const QJsonObject schema = ls::Project::propertySchema();
+    const QJsonArray fields = schema.value(QStringLiteral("fields")).toArray();
+    for (const QJsonValue &value : fields) {
+        const QJsonObject field = value.toObject();
+        const QString key = field.value(QStringLiteral("key")).toString();
+        if (key.isEmpty())
+            continue;
+        // 只读字段（创建时间、更新时间）由系统维护，新建时不填默认值。
+        if (ls::Project::isReadonlyProperty(key))
+            continue;
+        QString text = field.value(QStringLiteral("default")).toString();
+        if (text == QStringLiteral("@now"))
+            text = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        values.insert(key, text);
+    }
+    return values;
+}
+
+bool UiViewModel::setProjectProperties(const QVariantMap &changes)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改项目属性"));
+        return false;
+    }
+    if (!m_app.project())
+        return false;
+    m_app.setProjectProperties(changes);
+    // 通知界面：项目卡片的属性行立刻按新值刷新。
+    refreshProjectInfo();
+    return true;
+}
+
+QVariantList UiViewModel::gatewayConfigs() const
+{
+    QVariantList configs;
+    const ls::Project *project = m_app.project();
+    if (!project)
+        return configs;
+    for (const ls::GatewaySpec &gateway : project->gateways)
+        configs.append(gatewayConfigMap(gateway));
+    return configs;
+}
+
+bool UiViewModel::applyGatewayConfigs(const QVariantList &gateways)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改网关配置"));
+        return false;
+    }
+    if (!m_app.project()) {
+        setError(QStringLiteral("没有可编辑的项目"));
+        return false;
+    }
+
+    // 以现有网关为基础，保留点表、下联端口等未在界面上编辑的配置。
+    QHash<QString, ls::GatewaySpec> existing;
+    for (const ls::GatewaySpec &gateway : m_app.project()->gateways)
+        existing.insert(gateway.id, gateway);
+
+    QList<ls::GatewaySpec> specs;
+    for (const QVariant &entry : gateways) {
+        const QVariantMap map = entry.toMap();
+        ls::GatewaySpec spec;
+        spec.id = map.value(QStringLiteral("id")).toString();
+        if (spec.id.isEmpty())
+            spec.id = uniqueGatewayId(existing);
+        spec.name = map.value(QStringLiteral("name")).toString().trimmed();
+        if (spec.name.isEmpty())
+            spec.name = spec.id;
+        spec.number = map.value(QStringLiteral("number"), 1).toInt();
+        spec.enabled = map.value(QStringLiteral("enabled"), true).toBool();
+        spec.protocol = map.value(QStringLiteral("protocol"),
+                                  QStringLiteral("Modbus TCP")).toString();
+        if (spec.protocol.isEmpty())
+            spec.protocol = QStringLiteral("Modbus TCP");
+        spec.uplinkType = map.value(QStringLiteral("uplinkType")).toString();
+        if (spec.uplinkType.isEmpty())
+            spec.uplinkType = spec.protocol;
+
+        QVariantMap params;
+        params.insert(QStringLiteral("host"), map.value(QStringLiteral("host")).toString());
+        params.insert(QStringLiteral("port"), map.value(QStringLiteral("port")).toInt());
+        params.insert(QStringLiteral("username"), map.value(QStringLiteral("username")).toString());
+        params.insert(QStringLiteral("password"), map.value(QStringLiteral("password")).toString());
+        params.insert(QStringLiteral("topic"), map.value(QStringLiteral("topic")).toString());
+        spec.uplinkParams.insert(spec.uplinkType, params);
+
+        // 沿用原有网关的点表与下联端口配置。
+        const auto it = existing.constFind(spec.id);
+        if (it != existing.constEnd()) {
+            spec.table = it->table;
+            spec.downlinkPorts = it->downlinkPorts;
+            spec.pointTablePlugins = it->pointTablePlugins;
+        }
+        specs.append(spec);
+    }
+
+    QString error;
+    if (!m_app.applyGateways(specs, &error)) {
+        setError(error);
+        return false;
+    }
+    refreshProjectInfo();
+    return true;
+}
+
+QString UiViewModel::uniqueGatewayId(const QHash<QString, ls::GatewaySpec> &existing) const
+{
+    int index = existing.size() + 1;
+    QString id = QStringLiteral("gw-%1").arg(index);
+    while (existing.contains(id)) {
+        ++index;
+        id = QStringLiteral("gw-%1").arg(index);
+    }
+    return id;
+}
+
+bool UiViewModel::setQueueColor(const QString &queueId, const QString &color)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改队列颜色"));
+        return false;
+    }
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue)
+        return false;
+    queue->setColor(ls::colorFromString(color, queue->color()));
+    refreshQueues();
+    return true;
+}
+
+QVariantList UiViewModel::queueEvents(const QString &queueId) const
+{
+    QVariantList events;
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue)
+        return events;
+    const double pixelsPerMinute = m_timeline.value(QStringLiteral("pixelsPerMinute")).toDouble();
+    for (ls::IEvent *event : queue->events())
+        events.append(eventToMap(event, pixelsPerMinute));
+    return events;
+}
+
+bool UiViewModel::setQueueEnabled(const QString &queueId, bool enabled)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改队列使能状态"));
+        return false;
+    }
+    if (!m_app.findQueueObject(queueId))
+        return false;
+    m_app.setQueueEnabled(queueId, enabled);
+    // 队列线程异步生效，这里先同步界面，避免开关回弹。
+    for (QVariant &item : m_queues) {
+        QVariantMap map = item.toMap();
+        if (map.value(QStringLiteral("id")).toString() == queueId) {
+            map.insert(QStringLiteral("enabled"), enabled);
+            item = map;
+        }
+    }
+    emit queuesChanged();
+    return true;
+}
+
+bool UiViewModel::setQueueName(const QString &queueId, const QString &name)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改队列名称"));
+        return false;
+    }
+    if (!m_app.findQueueObject(queueId) || name.trimmed().isEmpty())
+        return false;
+    m_app.setQueueName(queueId, name);
+    // 队列线程异步生效，这里先同步界面，避免输入框回弹。
+    for (QVariant &item : m_queues) {
+        QVariantMap map = item.toMap();
+        if (map.value(QStringLiteral("id")).toString() == queueId) {
+            map.insert(QStringLiteral("name"), name.trimmed());
+            item = map;
+        }
+    }
+    emit queuesChanged();
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::copyQueue(const QString &queueId)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能复制队列"));
+        return false;
+    }
+    ls::IQueue *source = m_app.findQueueObject(queueId);
+    if (!source) {
+        setError(QStringLiteral("队列不存在: ") + queueId);
+        return false;
+    }
+
+    auto queue = ls::ShowTypeRegistry::instance().createQueue(source->typeId());
+    if (!queue) {
+        setError(QStringLiteral("队列创建失败: ") + source->typeId());
+        return false;
+    }
+    const QString newId = uniqueQueueId();
+    const QString newName = source->name() + QStringLiteral("副本");
+    queue->setId(newId);
+    queue->setName(newName);
+    ls::UiVisualSpec ui = source->uiSnapshot();
+    ui.id = newId;
+    ui.name = newName;
+    queue->setUiSpec(ui);
+    queue->setEnabled(source->enabled());
+
+    // 复制队列内的事件：保留时间、触发内容与使能状态，事件 id 重新分配。
+    for (ls::IEvent *event : source->events()) {
+        if (!event)
+            continue;
+        auto copy = ls::ShowTypeRegistry::instance().createEvent(event->typeId());
+        if (!copy)
+            continue;
+        const QString eventId = uniqueEventId();
+        m_eventCounter = eventId.mid(2).toInt();
+        ls::UiVisualSpec eventUi = event->uiSnapshot();
+        eventUi.id = eventId;
+        copy->setUiSpec(eventUi);
+        copy->setId(eventId);
+        copy->setName(event->name());
+        copy->setColor(event->color());
+        copy->setTriggerTimeMs(event->triggerTimeMs());
+        copy->setPayload(event->payload());
+        copy->setEnabled(event->enabled());
+        if (queue->addEvent(copy.get()) != ls::Ok)
+            continue; // 加入失败：所有权仍在本对象，析构自动回收
+        copy.release();
+    }
+
+    QString error;
+    if (!m_app.addQueue(std::move(queue), &error)) {
+        setError(error);
+        return false;
+    }
+    refreshAll();
+    return true;
+}
+
+QString UiViewModel::typeDisplayName(const QString &typeId) const
+{
+    const ls::ShowTypeDescriptor descriptor =
+        ls::ShowTypeRegistry::instance().descriptor(typeId);
+    return descriptor.valid() ? descriptor.name : typeId;
+}
+
+QVariantMap UiViewModel::zoomRange() const
+{
+    QVariantMap range;
+    range.insert(QStringLiteral("min"), ls::kMinTimelineZoom);
+    range.insert(QStringLiteral("max"), ls::kMaxTimelineZoom);
+    return range;
+}
+
+bool UiViewModel::setZoom(double zoom)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能调整缩放"));
+        return false;
+    }
+    m_app.timeline()->setZoom(zoom);
+    refreshTimeline();
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::setTimelineMode(const QString &mode)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能切换时间制"));
+        return false;
+    }
+    bool ok = false;
+    const ls::TimelineMode parsed = ls::timelineModeFromString(mode, &ok);
+    if (!ok) {
+        setError(QStringLiteral("未知时间制: ") + mode);
+        return false;
+    }
+    m_app.timeline()->setMode(parsed);
+    refreshTimeline();
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::setWindowStartMs(double ms)
+{
+    m_app.timeline()->setWindowStartMs(static_cast<qint64>(ms));
+    refreshTimeline();
+    refreshQueues();
+    return true;
+}
+
+QStringList UiViewModel::timelineModes() const
+{
+    return { QStringLiteral("24h"), QStringLiteral("12h"), QStringLiteral("6h"),
+             QStringLiteral("3h"), QStringLiteral("1h") };
+}
+
+QString UiViewModel::formatTime(double ms) const
+{
+    const qint64 clamped = qBound<qint64>(qint64(0), static_cast<qint64>(ms), qint64(86399999));
+    const QTime time = QTime::fromMSecsSinceStartOfDay(static_cast<int>(clamped));
+    const bool twelveHour = m_app.project()
+                            && m_app.project()->meta.timeFormat == QStringLiteral("12h");
+    if (twelveHour)
+        return time.toString(QStringLiteral("hh:mm:ss.zzz AP"));
+    return time.toString(QStringLiteral("HH:mm:ss.zzz"));
+}
+
+double UiViewModel::wallClockMs() const
+{
+    // 系统当前时刻（当日 0 点起的毫秒数）：与演出时钟无关，界面上的当前时间始终按它刷新。
+    return QTime::currentTime().msecsSinceStartOfDay();
+}
+
+QString UiViewModel::formatWallClock() const
+{
+    return formatTime(wallClockMs());
+}
+
+QString UiViewModel::uniqueEventId() const
+{
+    int counter = m_eventCounter + 1;
+    QString id = QStringLiteral("e-%1").arg(counter);
+    for (ls::IQueue *queue : m_app.queues()) {
+        while (queue && queue->findEvent(id)) {
+            ++counter;
+            id = QStringLiteral("e-%1").arg(counter);
+        }
+    }
+    return id;
+}
+
+QString UiViewModel::uniqueQueueId() const
+{
+    int index = static_cast<int>(m_app.queues().size()) + 1;
+    QString id = QStringLiteral("q-%1").arg(index);
+    while (m_app.findQueueObject(id) || (m_app.project() && m_app.project()->findQueue(id))) {
+        ++index;
+        id = QStringLiteral("q-%1").arg(index);
+    }
+    return id;
+}
+
+bool UiViewModel::addQueue(const QString &typeId)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能新增队列"));
+        return false;
+    }
+    const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
+    if (!descriptor.valid()) {
+        setError(QStringLiteral("队列类型未注册: ") + typeId);
+        return false;
+    }
+    if (!m_app.project()) {
+        setError(QStringLiteral("没有可编辑的项目"));
+        return false;
+    }
+
+    auto queue = ls::ShowTypeRegistry::instance().createQueue(typeId);
+    if (!queue) {
+        setError(QStringLiteral("队列创建失败: ") + typeId);
+        return false;
+    }
+    const QString id = uniqueQueueId();
+    queue->setId(id);
+    queue->setName(descriptor.name);
+    // 新建队列的轨道宽度默认取当前时间轴可视宽度（像素比例一致），
+    // 保证可视窗口内的全部事件都在轨道上可见；用户可在队列属性窗口中再调整。
+    ls::UiVisualSpec queueUi = descriptor.queueUi;
+    const double timelineWidth = m_timeline.value(QStringLiteral("contentWidthPx")).toDouble();
+    queueUi.sizePx.setWidth(qBound(240.0, timelineWidth > 0.0 ? timelineWidth : 1200.0, 20000.0));
+    queue->setUiSpec(queueUi);
+    QString error;
+    if (!m_app.addQueue(std::move(queue), &error)) {
+        setError(error);
+        return false;
+    }
+    refreshAll();
+    return true;
+}
+
+bool UiViewModel::removeQueue(const QString &queueId)
+{
+    QString error;
+    if (!m_app.removeQueue(queueId, &error)) {
+        setError(error);
+        return false;
+    }
+    refreshAll();
+    return true;
+}
+
+bool UiViewModel::moveQueue(const QString &queueId, int delta)
+{
+    QString error;
+    if (!m_app.moveQueue(queueId, delta, &error)) {
+        setError(error);
+        return false;
+    }
+    refreshAll();
+    return true;
+}
+
+bool UiViewModel::setQueueWidth(const QString &queueId, double widthPx)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改轨道宽度"));
+        return false;
+    }
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue) {
+        setError(QStringLiteral("队列不存在: ") + queueId);
+        return false;
+    }
+    if (qIsNaN(widthPx)) {
+        setError(QStringLiteral("轨道宽度必须是数字"));
+        return false;
+    }
+    ls::UiVisualSpec ui = queue->uiSnapshot();
+    ui.sizePx.setWidth(qBound(240.0, widthPx, 20000.0));
+    queue->setUiSpec(ui);
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::canAddEvent(const QString &queueId, const QString &typeId) const
+{
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    return queue && !running()
+        && ls::ShowTypeRegistry::instance().isCompatible(queue->typeId(), typeId);
+}
+
+bool UiViewModel::addEvent(const QString &queueId, const QString &typeId, double timeMs)
+{
+    if (!canAddEvent(queueId, typeId)) {
+        setError(QStringLiteral("事件类型与队列不兼容或演出正在运行"));
+        return false;
+    }
+    auto event = ls::ShowTypeRegistry::instance().createEvent(typeId);
+    if (!event) {
+        setError(QStringLiteral("事件类型未注册: ") + typeId);
+        return false;
+    }
+    const QString id = uniqueEventId();
+    m_eventCounter = id.mid(2).toInt();
+    ls::UiVisualSpec ui = ls::ShowTypeRegistry::instance().descriptor(typeId).eventUi;
+    ui.id = id;
+    ui.name = ui.name.isEmpty() ? typeId : ui.name;
+    event->setUiSpec(ui);
+    event->setId(id);
+    event->setName(ui.name);
+    event->setTriggerTimeMs(qMax<qint64>(qint64(0), static_cast<qint64>(timeMs)));
+
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (queue->addEvent(event.get()) != ls::Ok) {
+        setError(QStringLiteral("事件加入队列失败"));
+        return false;
+    }
+    event.release();
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::copyEvent(const QString &queueId, const QString &eventId)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能复制事件"));
+        return false;
+    }
+    ls::IEvent *source = findEvent(queueId, eventId);
+    if (!source) {
+        setError(QStringLiteral("事件不存在: ") + eventId);
+        return false;
+    }
+    auto event = ls::ShowTypeRegistry::instance().createEvent(source->typeId());
+    if (!event) {
+        setError(QStringLiteral("事件类型未注册: ") + source->typeId());
+        return false;
+    }
+    const QString id = uniqueEventId();
+    m_eventCounter = id.mid(2).toInt();
+    const QString name = source->name() + QStringLiteral(" 副本");
+    ls::UiVisualSpec ui = source->uiSnapshot();
+    ui.id = id;
+    ui.name = name;
+    event->setUiSpec(ui);
+    event->setId(id);
+    event->setName(name);
+    event->setColor(source->color());
+    event->setTriggerTimeMs(source->triggerTimeMs());
+    event->setPayload(source->payload());
+    event->setEnabled(source->enabled());
+    event->setTriggerable(source->triggerable());
+
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue || queue->addEvent(event.get()) != ls::Ok) {
+        setError(QStringLiteral("事件加入队列失败"));
+        return false;
+    }
+    event.release();
+    refreshQueues();
+    return true;
+}
+
+ls::IEvent *UiViewModel::findEvent(const QString &queueId, const QString &eventId) const
+{
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    return queue ? queue->findEvent(eventId) : nullptr;
+}
+
+bool UiViewModel::removeEvent(const QString &queueId, const QString &eventId)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能删除事件"));
+        return false;
+    }
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue || !queue->removeEvent(eventId)) {
+        setError(QStringLiteral("事件不存在: ") + eventId);
+        return false;
+    }
+    refreshQueues();
+    return true;
+}
+
+QStringList UiViewModel::eventFields(const QString &typeId) const
+{
+    const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
+    QStringList fields;
+    const QJsonArray schemaFields = descriptor.propertySchema.value(QStringLiteral("fields")).toArray();
+    for (const QJsonValue &value : schemaFields)
+        fields.append(value.toString());
+    if (fields.isEmpty())
+        fields = { QStringLiteral("name"), QStringLiteral("color"), QStringLiteral("timeMs") };
+    return fields;
+}
+
+QVariant UiViewModel::eventProperty(const QString &queueId, const QString &eventId,
+                                    const QString &field) const
+{
+    ls::IEvent *event = findEvent(queueId, eventId);
+    if (!event)
+        return QVariant();
+
+    if (field == QStringLiteral("id")) return event->id();
+    if (field == QStringLiteral("name")) return event->name();
+    if (field == QStringLiteral("typeId")) return event->typeId();
+    if (field == QStringLiteral("color")) return event->color().name();
+    if (field == QStringLiteral("timeMs")) return event->triggerTimeMs();
+    if (field == QStringLiteral("enabled")) return event->enabled();
+    if (field == QStringLiteral("triggerable")) return event->triggerable();
+
+    const QVariantMap payload = eventPayloadFields(event->payload());
+    if (payload.contains(field))
+        return payload.value(field);
+
+    const QVariantMap ui = event->uiSnapshot().toJson().toVariantMap();
+    return ui.value(field);
+}
+
+bool UiViewModel::setEventProperties(const QString &queueId, const QString &eventId,
+                                     const QVariantMap &changes)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改事件"));
+        return false;
+    }
+    ls::IEvent *event = findEvent(queueId, eventId);
+    if (!event) {
+        setError(QStringLiteral("事件不存在: ") + eventId);
+        return false;
+    }
+
+    QJsonObject uiObject = event->uiSnapshot().toJson();
+    ls::EventPayload payload = event->payload();
+    bool payloadChanged = false;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        const QString &key = it.key();
+        const QVariant value = it.value();
+        if (key == QStringLiteral("id")) {
+            event->setId(value.toString());
+        } else if (key == QStringLiteral("name")) {
+            event->setName(value.toString());
+        } else if (key == QStringLiteral("color")) {
+            event->setColor(QColor(value.toString()));
+        } else if (key == QStringLiteral("timeMs")) {
+            event->setTriggerTimeMs(static_cast<qint64>(value.toDouble()));
+        } else if (key == QStringLiteral("enabled")) {
+            event->setEnabled(value.toBool());
+        } else if (key == QStringLiteral("triggerable")) {
+            event->setTriggerable(value.toBool());
+        } else if (key == QStringLiteral("targetPoint")) {
+            payload.targetPoint = value.toString();
+            payloadChanged = true;
+        } else if (key == QStringLiteral("action")) {
+            bool ok = false;
+            payload.action = ls::pointActionFromString(value.toString(), &ok);
+            payloadChanged = true;
+        } else if (key == QStringLiteral("value")) {
+            payload.value = value;
+            payloadChanged = true;
+        } else if (key == QStringLiteral("method")) {
+            payload.method = value.toString();
+            payloadChanged = true;
+        } else if (key == QStringLiteral("methodSlot")) {
+            payload.methodSlot = value.toInt();
+            payloadChanged = true;
+        } else if (key == QStringLiteral("delayMs")) {
+            payload.delayMs = value.toInt();
+            payloadChanged = true;
+        } else {
+            uiObject.insert(key, QJsonValue::fromVariant(value));
+        }
+    }
+    if (payloadChanged)
+        event->setPayload(payload);
+
+    uiObject.insert(QStringLiteral("id"), event->id());
+    uiObject.insert(QStringLiteral("name"), event->name());
+    uiObject.insert(QStringLiteral("color"), ls::colorToString(event->color()));
+    uiObject.insert(QStringLiteral("typeId"), event->typeId());
+    event->setUiSpec(ls::UiVisualSpec::fromJson(uiObject));
+    refreshQueues();
+    return true;
+}

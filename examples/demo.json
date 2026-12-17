@@ -1,0 +1,178 @@
+{
+  "schema": "lightshow-project",
+  "version": 1,
+  "project": {
+    "id": "demo",
+    "name": "LightShow 演示项目",
+    "durationMs": 86400000,
+    "timeFormat": "24h",
+    "showStartTime": "19:30:00",
+    "showEndTime": "22:15:00"
+  },
+  "clock": {
+    "source": "internal",
+    "externalSync": false
+  },
+  "timeline": {
+    "mode": "24h",
+    "zoom": 1.0,
+    "basePixelsPerMinute": 2.0,
+    "followCurrent": true,
+    "windowStartMs": 0,
+    "durationMs": 86400000,
+    "style": {
+      "background": "#FFFFFF",
+      "ticks": {
+        "hour":   { "color": "#1565C0", "widthPx": 2, "lengthPx": 16, "labelFontSize": 11, "visible": true, "showLabel": true, "minSpacingPx": 24 },
+        "minute": { "color": "#666666", "widthPx": 1, "lengthPx": 10, "labelFontSize": 10, "visible": true, "showLabel": false, "minSpacingPx": 6 },
+        "second": { "color": "#9E9E9E", "widthPx": 1, "lengthPx": 6,  "labelFontSize": 9,  "visible": true, "showLabel": false, "minSpacingPx": 4 }
+      }
+    }
+  },
+  "plugins": {
+    "pointTableSearchPaths": ["plugins"],
+    "eventSearchPaths": ["plugins"],
+    "queueSearchPaths": ["plugins"],
+    "eventPlugins": ["ls-events-demo"],
+    "queuePlugins": ["ls-queues-demo"]
+  },
+  "gateways": [
+    {
+      "id": "gw-light",
+      "name": "灯光 Modbus 网关",
+      "number": 1,
+      "enabled": true,
+      "protocol": "Modbus TCP",
+      "uplinkType": "Modbus TCP",
+      "uplinkParams": {
+        "Modbus TCP": { "host": "127.0.0.1", "port": 502 }
+      },
+      "downlinkPorts": [
+        {
+          "name": "lights",
+          "type": "AI",
+          "protocol": "Modbus TCP",
+          "params": {
+            "AI/Modbus TCP": {
+              "host": "127.0.0.1", "port": 1502,
+              "role": "Client", "slaveId": 1, "timeoutMs": 1000
+            }
+          }
+        }
+      ],
+      "pointTablePlugins": ["demo"],
+      "io": {
+        "enabled": true,
+        "transport": "control",
+        "slaveId": 1,
+        "timeoutMs": 1000,
+        "points": [
+          {
+            "name": "light.dimmer.1",
+            "kind": "AO",
+            "address": 0,
+            "port": "lights",
+            "writable": true,
+            "scale": 0.01,
+            "offset": 0.0,
+            "unit": "%",
+            "dataType": "u16",
+            "wordOrder": "ABCD",
+            "category": "light"
+          },
+          {
+            "name": "power.main.on",
+            "kind": "DO",
+            "address": 0,
+            "writable": true,
+            "dataType": "bit",
+            "category": "power"
+          }
+        ]
+      }
+    }
+  ],
+  "queues": [
+    {
+      "id": "q-light-1",
+      "type": "light",
+      "name": "主灯光",
+      "color": "#F5A623",
+      "events": [
+        {
+          "id": "e-open-light",
+          "type": "light",
+          "name": "开场亮灯",
+          "color": "#FFD700",
+          "timeMs": 5000,
+          "payload": {
+            "targetPoint": "light.dimmer.1",
+            "action": "Write",
+            "value": 80
+          }
+        }
+      ]
+    },
+    {
+      "id": "q-power-1",
+      "type": "power",
+      "name": "总电源",
+      "color": "#E24A4A",
+      "events": [
+        {
+          "id": "e-power-on",
+          "type": "power",
+          "name": "上电",
+          "timeMs": 1000,
+          "payload": {
+            "targetPoint": "power.main.on",
+            "action": "Write",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "q-plugin-1",
+      "type": "ui.custom.queue",
+      "name": "插件演示轨道",
+      "ui": {
+        "widthPx": 1200,
+        "heightPx": 64,
+        "color": "#1976D2",
+        "background": "#EAF2FB",
+        "borderColor": "#1565C0",
+        "textColor": "#0D47A1",
+        "fontSize": 14,
+        "xPx": 0,
+        "yPx": 120
+      },
+      "events": [
+        {
+          "id": "e-plugin-1",
+          "type": "ui.custom.event",
+          "name": "插件事件",
+          "timeMs": 8000,
+          "ui": {
+            "widthPx": 160,
+            "heightPx": 44,
+            "color": "#7B1FA2",
+            "background": "#F3E5F5",
+            "fontSize": 11
+          },
+          "payload": {
+            "targetPoint": "light.dimmer.1",
+            "action": "Write",
+            "value": 50
+          }
+        }
+      ]
+    }
+  ],
+  "redundancy": {
+    "enabled": false,
+    "nodeId": "A",
+    "priority": 10,
+    "peer": "127.0.0.1:19010"
+  }
+}

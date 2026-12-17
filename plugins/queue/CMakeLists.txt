@@ -1,0 +1,1 @@
+add_queue_plugin(ls_queues_demo queue_plugin.cpp)

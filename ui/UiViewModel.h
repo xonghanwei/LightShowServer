@@ -1,0 +1,202 @@
+#ifndef LS_UIVIEWMODEL_H
+#define LS_UIVIEWMODEL_H
+
+#include "lightshow/Application.h"
+#include "lightshow/Timeline.h"
+
+#include <QElapsedTimer>
+#include <QHash>
+#include <QObject>
+#include <QStringList>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QVector>
+
+/** QML 专用视图模型：UI 只读取快照并调用命令，不直接访问领域对象内部。 */
+class UiViewModel : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString projectName READ projectName NOTIFY statusChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(bool running READ running NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap timeline READ timeline NOTIFY timelineChanged)
+    Q_PROPERTY(QVariantMap projectInfo READ projectInfo NOTIFY projectInfoChanged)
+    /** 是否已加载项目：没有项目时卡片上的按钮全部禁用。 */
+    Q_PROPERTY(bool hasProject READ hasProject NOTIFY projectInfoChanged)
+    /** 表演开始时间（当天 0 点起的毫秒，-1 表示未设置）：时间轴上的绝对起点。 */
+    Q_PROPERTY(qint64 showStartMs READ showStartMs NOTIFY projectInfoChanged)
+    /** 表演结束时间（当天 0 点起的毫秒，-1 表示未设置）：演出区间的终点。 */
+    Q_PROPERTY(qint64 showEndMs READ showEndMs NOTIFY projectInfoChanged)
+    Q_PROPERTY(QVariantList ticks READ ticks NOTIFY ticksChanged)
+    /** 带标签的刻度（与 ticks 分开，界面只为标签创建文本元素）。 */
+    Q_PROPERTY(QVariantList tickLabels READ tickLabels NOTIFY ticksChanged)
+    Q_PROPERTY(QVariantList queues READ queues NOTIFY queuesChanged)
+    Q_PROPERTY(QVariantList palette READ palette NOTIFY paletteChanged)
+    /** 缩放倍率范围（最小 1 倍，最大 20 倍），界面滑块按此设置。 */
+    Q_PROPERTY(QVariantMap zoomRange READ zoomRange NOTIFY timelineChanged)
+    Q_PROPERTY(QStringList logLines READ logLines NOTIFY logChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY errorChanged)
+
+public:
+    explicit UiViewModel(QObject *parent = nullptr);
+
+    QString projectName() const;
+    QString status() const;
+    bool running() const;
+    QVariantMap timeline() const { return m_timeline; }
+    QVariantMap projectInfo() const { return m_projectInfo; }
+    bool hasProject() const;
+    qint64 showStartMs() const;
+    qint64 showEndMs() const;
+    QVariantList ticks() const { return m_ticks; }
+    QVariantList tickLabels() const { return m_tickLabels; }
+    QVariantList queues() const { return m_queues; }
+    QVariantList palette() const { return m_palette; }
+    QVariantMap zoomRange() const;
+    QStringList logLines() const { return m_logLines; }
+    QString lastError() const { return m_lastError; }
+
+    Q_INVOKABLE bool openProject(const QString &path);
+    Q_INVOKABLE bool saveProject(const QString &path);
+    Q_INVOKABLE bool newProject(const QString &name);
+    /** 关闭项目：清除当前项目的属性并清空队列。 */
+    Q_INVOKABLE void closeProject();
+
+    /** 打开项目文件：接收文件对话框给出的 URL，路径转换与读取都在 C++ 侧完成。 */
+    Q_INVOKABLE bool openProjectUrl(const QUrl &url);
+    /** 另存项目：接收文件对话框给出的 URL，路径转换与写盘都在 C++ 侧完成。 */
+    Q_INVOKABLE bool saveProjectUrl(const QUrl &url);
+    /** 新建项目：在指定目录下按文件名保存，路径拼接、.json 后缀与写盘都在 C++ 侧完成。 */
+    Q_INVOKABLE bool saveProjectInDirectory(const QString &directory, const QString &fileName);
+
+    /** 文件浏览子窗口：列出目录内容（子目录 + *.json 项目文件）。 */
+    Q_INVOKABLE QVariantMap listDirectory(const QString &path) const;
+    /** 文件浏览子窗口：可用盘符（用于切换驱动器）。 */
+    Q_INVOKABLE QVariantList availableDrives() const;
+    /** 文件浏览子窗口的起始目录：配置文件指定的默认目录，没有配置时用当前项目目录。 */
+    Q_INVOKABLE QString defaultProjectDirectory() const;
+    /** 设置默认项目保存目录（写入程序配置文件）。 */
+    Q_INVOKABLE bool setDefaultProjectDirectory(const QString &path);
+    /** 设置默认项目保存目录：接收目录对话框给出的 URL，写配置文件在 C++ 侧完成。 */
+    Q_INVOKABLE bool setDefaultProjectDirectoryUrl(const QUrl &url);
+    /** 程序配置文件路径（可手工编辑）。 */
+    Q_INVOKABLE QString configFilePath() const;
+    /** 把对话框给的 file:// URL 转成本地路径。 */
+    Q_INVOKABLE QString localFilePath(const QUrl &url) const;
+    /** 把本地路径转成 file:// URL（供文件对话框使用，避免在 QML 里拼 URL）。 */
+    Q_INVOKABLE QUrl localFileUrl(const QString &path) const;
+    /** 默认项目保存目录对应的 URL（配置文件 → 当前项目目录 → 用户主目录）。 */
+    Q_INVOKABLE QUrl defaultProjectDirectoryUrl() const;
+    /** 另存为时的默认文件（项目名.json）的 URL。 */
+    Q_INVOKABLE QUrl defaultSaveFileUrl() const;
+    /** 当前项目文件路径（打开/保存后更新，用于另存为的默认目录）。 */
+    Q_INVOKABLE QString currentProjectPath() const;
+    Q_INVOKABLE bool start();
+    Q_INVOKABLE void stop();
+    Q_INVOKABLE void seek(double ms);
+
+    Q_INVOKABLE bool setZoom(double zoom);
+    Q_INVOKABLE bool setTimelineMode(const QString &mode);
+    Q_INVOKABLE bool setWindowStartMs(double ms);
+    Q_INVOKABLE QStringList timelineModes() const;
+    Q_INVOKABLE QString formatTime(double ms) const;
+    /** 系统当前时刻：当日 0 点起的毫秒数（墙钟，与演出是否运行无关）。 */
+    Q_INVOKABLE double wallClockMs() const;
+    /** 系统当前时刻的文本，按项目时间制（12h / 24h）格式化。 */
+    Q_INVOKABLE QString formatWallClock() const;
+
+    /** 项目属性页：字段清单（按当前项目的属性 schema 生成）。
+     *  用属性而非方法暴露：schema 增加字段时，卡片属性行与属性页都能自动重建。 */
+    Q_PROPERTY(QVariantList projectFields READ projectFields NOTIFY projectInfoChanged)
+    QVariantList projectFields() const;
+    /** 项目属性页：读取单个属性值。 */
+    Q_INVOKABLE QVariant projectProperty(const QString &field) const;
+    /** 新建项目：按属性 schema 的默认值生成一份属性（"@now" 取当前时间）。 */
+    Q_INVOKABLE QVariantMap defaultProjectProperties() const;
+    /** 项目属性页：批量写入属性（字段 key 与 projectFields 一致）。 */
+    Q_INVOKABLE bool setProjectProperties(const QVariantMap &changes);
+
+    /** 网关配置：读取列表与保存（新增/修改/删除）。 */
+    Q_INVOKABLE QVariantList gatewayConfigs() const;
+    Q_INVOKABLE bool applyGatewayConfigs(const QVariantList &gateways);
+
+    /** 队列使能状态：未使能的队列不触发事件。 */
+    Q_INVOKABLE bool setQueueEnabled(const QString &queueId, bool enabled);
+    /** 队列名称（队列卡片左侧的编辑框）。 */
+    Q_INVOKABLE bool setQueueName(const QString &queueId, const QString &name);
+    /** 队列颜色。 */
+    Q_INVOKABLE bool setQueueColor(const QString &queueId, const QString &color);
+    /** 队列内的事件列表（供队列属性窗口展示）。 */
+    Q_INVOKABLE QVariantList queueEvents(const QString &queueId) const;
+    /** 复制队列（含事件），副本追加到末尾，名称加“副本”。 */
+    Q_INVOKABLE bool copyQueue(const QString &queueId);
+    /** 队列/事件类型的显示名（如 mechanical -> 机械控制）。 */
+    Q_INVOKABLE QString typeDisplayName(const QString &typeId) const;
+
+    Q_INVOKABLE bool addQueue(const QString &typeId);
+    Q_INVOKABLE bool removeQueue(const QString &queueId);
+    Q_INVOKABLE bool moveQueue(const QString &queueId, int delta);
+    Q_INVOKABLE bool setQueueWidth(const QString &queueId, double widthPx);
+
+    Q_INVOKABLE bool canAddEvent(const QString &queueId, const QString &typeId) const;
+    Q_INVOKABLE bool addEvent(const QString &queueId, const QString &typeId, double timeMs);
+    Q_INVOKABLE bool copyEvent(const QString &queueId, const QString &eventId);
+    Q_INVOKABLE bool removeEvent(const QString &queueId, const QString &eventId);
+    Q_INVOKABLE bool setEventProperties(const QString &queueId, const QString &eventId,
+                                        const QVariantMap &changes);
+    Q_INVOKABLE QStringList eventFields(const QString &typeId) const;
+    Q_INVOKABLE QVariant eventProperty(const QString &queueId, const QString &eventId,
+                                       const QString &field) const;
+
+signals:
+    void statusChanged();
+    void timelineChanged();
+    void ticksChanged();
+    void projectInfoChanged();
+    void queuesChanged();
+    void paletteChanged();
+    void logChanged();
+    void errorChanged();
+
+private slots:
+    void onCoreStatus();
+    void onCoreLog(int level, const QString &message);
+    void onClockTick(qint64 nowMs, qint64 prevMs);
+    void onTimelineConfigChanged();
+    void onRefreshTimer();
+
+private:
+    void refreshAll();
+    void refreshTimeline();
+    void refreshProjectInfo();
+    void refreshQueues();
+    void refreshPalette();
+    void setError(const QString &message);
+    /** 从程序配置文件读默认项目保存目录。 */
+    void loadDefaultDirectory();
+    QVariantMap eventToMap(ls::IEvent *event, double pixelsPerMinute) const;
+    ls::IEvent *findEvent(const QString &queueId, const QString &eventId) const;
+    QString uniqueEventId() const;
+    QString uniqueQueueId() const;
+    QString uniqueGatewayId(const QHash<QString, ls::GatewaySpec> &existing) const;
+
+    ls::ShowApplication m_app;
+    QVariantMap m_timeline;
+    QVariantMap m_projectInfo;
+    QVariantList m_ticks;
+    QVariantList m_tickLabels;   // 带标签的刻度（界面单独绘制文本，避免每个刻度都带文本）
+    QVector<ls::TimelineTick> m_tickCache;   // 上一次的刻度，用于判断是否需要重建
+    QVariantList m_queues;
+    QVariantList m_palette;
+    QStringList m_logLines;
+    QString m_lastError;
+    QTimer m_refreshTimer;
+    QElapsedTimer m_lastTimelineRefresh;
+    QString m_currentProjectPath;   // 当前项目文件路径（打开/保存后更新）
+    QString m_defaultDirectory;     // 配置文件里的默认项目保存目录
+    int m_eventCounter = 0;
+};
+
+#endif // LS_UIVIEWMODEL_H

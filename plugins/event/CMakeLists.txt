@@ -1,0 +1,1 @@
+add_event_plugin(ls_events_demo event_plugin.cpp)

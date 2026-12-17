@@ -1,0 +1,23 @@
+# 构建目录
+/build/
+/build-*/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+
+# 部署输出（Qt 运行库、插件与 QML 拷贝）
+/bin/
+
+# 安装与构建日志
+*.log
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.user
+*.autosave
+
+# 系统文件
+Thumbs.db
+.DS_Store
+desktop.ini
