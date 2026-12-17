@@ -55,6 +55,11 @@ private slots:
     void closeProject();
     void redundancyElection();
     void redundancyUdpExchange();
+    void redundancyProtocolFields();
+    void redundancyEpochArbitration();
+    void redundancyPeerLostPromotes();
+    void redundancyTakeoverContinuesShow();
+    void redundancyTakeoverStartsShowAtPeerPosition();
     void showSettingsRoundTrip();
     void showApplicationStartsListeningFromSettings();
 
@@ -1845,8 +1850,226 @@ void TestCore::redundancyElection()
     peer.onPeerHeartbeat("{\"nodeId\":\"B\",\"priority\":2,\"clockMs\":100}");
     QVERIFY(!peer.isMaster()); // 对端优先级更高，本机降备
 
-    peer.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":1,\"clockMs\":200}");
+    peer.onPeerHeartbeat("{\"nodeId\":\"C\",\"priority\":1,\"clockMs\":200}");
     QVERIFY(peer.isMaster()); // 对端重启后优先级回落，本机升主
+
+    // 自己的心跳不算对端上线（对端地址填成自己时会收到自己的包）。
+    peer.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":9,\"clockMs\":300}");
+    QVERIFY(peer.peerNodeId() != QStringLiteral("A"));
+}
+
+/** 心跳协议字段：任期号、演出状态与项目标识都要带上，对端才能据此接管。 */
+void TestCore::redundancyProtocolFields()
+{
+    ls::RedundancyPeer peer;
+    peer.configure(QStringLiteral("B"), 3, QStringLiteral("127.0.0.1:19010"));
+    peer.setRoleLocked(false); // 从机
+    peer.setEpoch(7);
+    peer.setLocalShowRunning(true);
+    peer.setLocalProjectId(QStringLiteral("proj-42"));
+    peer.setLocalClockMs(12345);
+
+    QSignalSpy spy(&peer, &ls::RedundancyPeer::heartbeatReady);
+    QVERIFY(spy.isValid());
+    peer.start();
+    QVERIFY(spy.count() >= 1);
+
+    const QJsonObject obj =
+        QJsonDocument::fromJson(spy.takeFirst().at(0).toByteArray()).object();
+    QCOMPARE(obj.value(QStringLiteral("nodeId")).toString(), QStringLiteral("B"));
+    QCOMPARE(obj.value(QStringLiteral("priority")).toInt(), 3);
+    QCOMPARE(obj.value(QStringLiteral("role")).toString(), QStringLiteral("standby"));
+    QCOMPARE(obj.value(QStringLiteral("epoch")).toInt(), 7);
+    QCOMPARE(obj.value(QStringLiteral("clockMs")).toVariant().toLongLong(), qint64(12345));
+    QVERIFY(obj.value(QStringLiteral("showRunning")).toBool());
+    QCOMPARE(obj.value(QStringLiteral("projectId")).toString(), QStringLiteral("proj-42"));
+    peer.stop();
+}
+
+/** 任期仲裁：对端任期更大时本机自动降级，旧主机复活不会造成双主。 */
+void TestCore::redundancyEpochArbitration()
+{
+    ls::RedundancyPeer peer;
+    peer.configure(QStringLiteral("A"), 5, QStringLiteral("127.0.0.1:19010"));
+    peer.setRoleLocked(true); // 配置里选定为主机
+    peer.setEpoch(3);
+    QVERIFY(peer.isMaster());
+
+    // 对端任期更大：旧主机自动降级，并采用对端任期。
+    peer.onPeerHeartbeat(
+        "{\"nodeId\":\"B\",\"priority\":1,\"role\":\"master\",\"epoch\":9,\"clockMs\":100}");
+    QVERIFY(!peer.isMaster());
+    QCOMPARE(peer.epoch(), 9);
+    QCOMPARE(peer.peerEpoch(), 9);
+
+    // 同任期两边都是主机：按优先级仲裁，输的一方降级。
+    ls::RedundancyPeer other;
+    other.configure(QStringLiteral("B"), 1, QStringLiteral("127.0.0.1:19010"));
+    other.setRoleLocked(true);
+    other.setEpoch(4);
+    other.onPeerHeartbeat(
+        "{\"nodeId\":\"A\",\"priority\":5,\"role\":\"master\",\"epoch\":4,\"clockMs\":100}");
+    QVERIFY(!other.isMaster());
+}
+
+/** 主机失联判定与接管升主：连续丢失达到阈值后从机升主，任期号 +1。 */
+void TestCore::redundancyPeerLostPromotes()
+{
+    ls::RedundancyPeer peer;
+    peer.configure(QStringLiteral("B"), 1, QStringLiteral("127.0.0.1:19010"));
+    peer.setRoleLocked(false); // 从机
+    peer.setEpoch(3);
+    peer.setLostThreshold(2);
+    QVERIFY(!peer.isMaster());
+
+    QSignalSpy lostSpy(&peer, &ls::RedundancyPeer::peerLost);
+    QSignalSpy roleSpy(&peer, &ls::RedundancyPeer::roleChanged);
+    QSignalSpy promotedSpy(&peer, &ls::RedundancyPeer::promotedToMaster);
+    QVERIFY(lostSpy.isValid());
+
+    // 先收到一次主机心跳：说明对端在线。
+    peer.onPeerHeartbeat(
+        "{\"nodeId\":\"A\",\"priority\":9,\"role\":\"master\",\"epoch\":3,\"clockMs\":1000}");
+    QVERIFY(peer.peerSeen());
+    QCOMPARE(peer.peerClockMs(), qint64(1000));
+    QCOMPARE(peer.missedCount(), 0);
+
+    // 主机不再发心跳：连续丢失达到阈值即判定失联。
+    QMetaObject::invokeMethod(&peer, "onTimeout");
+    QCOMPARE(peer.missedCount(), 1);
+    QCOMPARE(lostSpy.count(), 0);
+    QMetaObject::invokeMethod(&peer, "onTimeout");
+    QCOMPARE(peer.missedCount(), 2);
+    QCOMPARE(lostSpy.count(), 1);
+
+    // 应用层收到失联信号后调用接管：升为主机，任期号 +1。
+    peer.promoteToMaster();
+    QVERIFY(peer.isMaster());
+    QVERIFY(peer.isPromoted());
+    QCOMPARE(peer.epoch(), 4);
+    QCOMPARE(roleSpy.count(), 1);
+    QCOMPARE(promotedSpy.count(), 1);
+    QCOMPARE(promotedSpy.takeFirst().at(0).toInt(), 4);
+
+    // 主机回来了：对端任期更小，本机仍是主机（不会来回抢角色）。
+    peer.onPeerHeartbeat(
+        "{\"nodeId\":\"A\",\"priority\":9,\"role\":\"master\",\"epoch\":3,\"clockMs\":2000}");
+    QVERIFY(peer.isMaster());
+}
+
+/**
+ * 接管后继续当前的表演运行：
+ * 从机接管后升为主机，演出接着跑（时钟对齐到主机最后的位置），
+ * 角色与任期写回程序配置文件。
+ */
+void TestCore::redundancyTakeoverContinuesShow()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("slave");
+    settings.redundancy.nodeId = QStringLiteral("B");
+    settings.redundancy.priority = 1;
+    settings.redundancy.listenIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.listenPort = 39473;
+    settings.redundancy.peerIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.peerPort = 39474;
+    settings.redundancy.epoch = 3;
+    settings.redundancy.lostThreshold = 2;
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+    qputenv("LIGHTSHOW_SETTINGS_FILE", path.toUtf8());
+
+    {
+        ls::ShowApplication app;
+        QSignalSpy logSpy(&app, &ls::ShowApplication::logMessage);
+        QVERIFY(logSpy.isValid());
+        QVERIFY(!app.settings().redundancy.isMaster());
+        QCOMPARE(app.settings().redundancy.epoch, 3);
+        QVERIFY(app.newProject(QStringLiteral("接管测试")));
+        app.startShow();
+        QVERIFY(app.isRunning());
+
+        // 主机的心跳：演出在跑，时钟走到 5000ms。
+        app.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":9,\"role\":\"master\",\"epoch\":3,"
+                            "\"clockMs\":5000,\"showRunning\":true,\"projectId\":\"p1\"}");
+        // 从机跟随主机时间：本地时钟对齐到主机位置。
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(app.clock()->currentMs() - 5000) < 200, 3000);
+
+        // 主机失联：连续丢失心跳达到阈值后接管。
+        QTRY_VERIFY_WITH_TIMEOUT(app.settings().redundancy.isMaster(), 8000);
+        // 接管即升主：任期号 +1。
+        QCOMPARE(app.settings().redundancy.epoch, 4);
+        // 演出继续运行，没有停也没有回到开头。
+        QVERIFY(app.isRunning());
+        QVERIFY(app.clock()->currentMs() >= 5000);
+        // 角色与任期写回配置文件：下次启动仍是主机。
+        const ls::ShowSettings reloaded = ls::ShowSettings::load(path, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(reloaded.redundancy.mode, QStringLiteral("master"));
+        QCOMPARE(reloaded.redundancy.epoch, 4);
+        // 状态描述里能看到接管标记。
+        QVERIFY(app.redundancyStatus().contains(QStringLiteral("已接管主机")));
+        // 接管动作有日志：现场能看出接管发生过。
+        bool takeoverLogged = false;
+        for (const QList<QVariant> &args : logSpy) {
+            if (args.at(1).toString().contains(QStringLiteral("接管")))
+                takeoverLogged = true;
+        }
+        QVERIFY2(takeoverLogged, "接管没有写日志");
+    }
+    qunsetenv("LIGHTSHOW_SETTINGS_FILE");
+}
+
+/**
+ * 接管时本机没在跑演出：接管后要从主机最后的位置把演出拉起来，
+ * 不能回退到开头重放已经演过的部分。
+ */
+void TestCore::redundancyTakeoverStartsShowAtPeerPosition()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("slave");
+    settings.redundancy.nodeId = QStringLiteral("B");
+    settings.redundancy.listenIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.listenPort = 39475;
+    settings.redundancy.peerIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.peerPort = 39476;
+    settings.redundancy.epoch = 2;
+    settings.redundancy.lostThreshold = 2;
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+    qputenv("LIGHTSHOW_SETTINGS_FILE", path.toUtf8());
+
+    {
+        ls::ShowApplication app;
+        QVERIFY(app.newProject(QStringLiteral("接管续演")));
+        QVERIFY(!app.isRunning()); // 本机没在跑：等主机带
+
+        // 主机的心跳：演出在跑，位置在 5000ms。
+        app.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":9,\"role\":\"master\",\"epoch\":2,"
+                            "\"clockMs\":5000,\"showRunning\":true,\"projectId\":\"p1\"}");
+        QCOMPARE(app.redundancyStatus().contains(QStringLiteral("对端在线")), true);
+
+        // 主机失联：从机接管并升主。
+        QTRY_VERIFY_WITH_TIMEOUT(app.settings().redundancy.isMaster(), 8000);
+        // 接管要把演出拉起来，位置接着主机走（不是从 0 重来）。
+        QVERIFY(app.isRunning());
+        QVERIFY2(app.clock()->currentMs() >= 5000,
+                 qPrintable(QStringLiteral("时钟 %1 应接着主机的 5000ms")
+                                .arg(app.clock()->currentMs())));
+        QVERIFY(app.clock()->currentMs() < 8000);
+    }
+    qunsetenv("LIGHTSHOW_SETTINGS_FILE");
 }
 
 /** UDP 心跳真的能从一个节点发到另一个节点，并被对端解析。 */
@@ -1906,6 +2129,8 @@ void TestCore::showSettingsRoundTrip()
     settings.redundancy.listenPort = 19011;
     settings.redundancy.peerIp = QStringLiteral("192.168.1.10");
     settings.redundancy.peerPort = 19012;
+    settings.redundancy.epoch = 6;
+    settings.redundancy.lostThreshold = 5;
 
     QString error;
     QVERIFY2(settings.save(QString(), &error), qPrintable(error));
@@ -1922,11 +2147,16 @@ void TestCore::showSettingsRoundTrip()
     QCOMPARE(loaded.redundancy.listenPort, quint16(19011));
     QCOMPARE(loaded.redundancy.peerIp, QStringLiteral("192.168.1.10"));
     QCOMPARE(loaded.redundancy.peerPort, quint16(19012));
+    // 任期号与失联判定阈值要一起保留：接管升主后按它们继续。
+    QCOMPARE(loaded.redundancy.epoch, 6);
+    QCOMPARE(loaded.redundancy.lostThreshold, 5);
 
     // 文件不存在时返回默认配置（热备关闭）。
     const ls::ShowSettings missing = ls::ShowSettings::load(dir.path() + QStringLiteral("/none.json"));
     QVERIFY(!missing.redundancy.enabled);
     QCOMPARE(missing.redundancy.mode, QStringLiteral("master"));
+    QCOMPARE(missing.redundancy.epoch, 0);
+    QCOMPARE(missing.redundancy.lostThreshold, 3);
 }
 
 /** 程序启动即按配置文件进入 UDP 监听：主机模式与端口都要生效。 */

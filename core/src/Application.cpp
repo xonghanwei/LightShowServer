@@ -102,7 +102,10 @@ RedundancyPeer::RedundancyPeer(QObject *parent)
 
 void RedundancyPeer::setRoleLocked(bool master)
 {
+    // 角色由配置选定：不再参与按优先级的自动选举。
+    // 主机失联时从机仍可接管升主；对端任期更大时仍会自动降级。
     m_roleLocked = true;
+    m_peerStandbyCount = 0;
     setMaster(master);
 }
 
@@ -206,6 +209,13 @@ void RedundancyPeer::setMaster(bool master)
     emit roleChanged(master);
 }
 
+bool RedundancyPeer::peerWins() const
+{
+    // 优先级大的当主机；优先级相同则节点标识小的当主机（保证两台机器算出同一个结果）。
+    return (m_peerPriority > m_priority)
+        || (m_peerPriority == m_priority && !m_peerNodeId.isEmpty() && m_peerNodeId < m_nodeId);
+}
+
 void RedundancyPeer::onPeerHeartbeat(const QByteArray &line)
 {
     QJsonParseError error;
@@ -213,16 +223,49 @@ void RedundancyPeer::onPeerHeartbeat(const QByteArray &line)
     if (error.error != QJsonParseError::NoError || !doc.isObject())
         return;
     const QJsonObject obj = doc.object();
-    m_peerNodeId = obj.value(QStringLiteral("nodeId")).toString();
+    const QString nodeId = obj.value(QStringLiteral("nodeId")).toString();
+    // 自己发给自己的心跳（对端地址填成本机）不算对端上线。
+    if (nodeId == m_nodeId)
+        return;
+    m_peerNodeId = nodeId;
     m_peerPriority = obj.value(QStringLiteral("priority")).toInt(0);
     m_peerClockMs = obj.value(QStringLiteral("clockMs")).toVariant().toLongLong();
+    m_peerEpoch = obj.value(QStringLiteral("epoch")).toInt(0);
+    m_peerShowRunning = obj.value(QStringLiteral("showRunning")).toBool(false);
+    m_peerProjectId = obj.value(QStringLiteral("projectId")).toString();
+    // 角色字段可能缺席（旧版本对端）：缺席时按未知处理，不参与「双双待命」的判断。
+    const QJsonValue roleValue = obj.value(QStringLiteral("role"));
+    m_peerRoleKnown = roleValue.isString();
+    m_peerIsMaster = m_peerRoleKnown && roleValue.toString() == QStringLiteral("master");
+    // 收到心跳：对端在线，丢失计数清零。
     m_missed = 0;
+    m_peerLostEmitted = false;
     emit peerClockReceived(m_peerClockMs);
+
+    // 任期仲裁：对端任期更大 → 本机降级，避免旧主机复活造成双主同时下发指令。
+    if (m_peerEpoch > m_epoch) {
+        m_epoch = m_peerEpoch; // 采用对端任期：下次接管在此基础上再加一
+        if (m_master)
+            setMaster(false);
+        return;
+    }
+    // 同任期两边都是主机：按优先级与节点标识仲裁，输的一方降为从机。
+    if (m_master && m_peerRoleKnown && m_peerIsMaster && m_peerEpoch == m_epoch) {
+        if (peerWins())
+            setMaster(false);
+        return;
+    }
+    // 两边都是从机：连续若干次没等到主机，优先级高的一方接管（避免双双待命）。
+    if (!m_master && m_peerRoleKnown && !m_peerIsMaster) {
+        if (++m_peerStandbyCount >= m_lostThreshold && !peerWins())
+            promoteToMaster();
+        return;
+    }
+    m_peerStandbyCount = 0;
+
     if (m_roleLocked)
-        return; // 主机/从机已在配置里选定：不参与自动选举
-    const bool peerWins = (m_peerPriority > m_priority)
-                       || (m_peerPriority == m_priority && !m_peerNodeId.isEmpty() && m_peerNodeId < m_nodeId);
-    setMaster(!peerWins);
+        return; // 角色已在配置里选定：不参与自动选举
+    setMaster(!peerWins());
 }
 
 void RedundancyPeer::sendHeartbeat()
@@ -231,7 +274,10 @@ void RedundancyPeer::sendHeartbeat()
     obj.insert(QStringLiteral("nodeId"), m_nodeId);
     obj.insert(QStringLiteral("priority"), m_priority);
     obj.insert(QStringLiteral("role"), m_master ? QStringLiteral("master") : QStringLiteral("standby"));
+    obj.insert(QStringLiteral("epoch"), m_epoch);
     obj.insert(QStringLiteral("clockMs"), static_cast<qint64>(m_localClockMs));
+    obj.insert(QStringLiteral("showRunning"), m_localShowRunning);
+    obj.insert(QStringLiteral("projectId"), m_localProjectId);
     const QByteArray line = QJsonDocument(obj).toJson(QJsonDocument::Compact);
     emit heartbeatReady(line);
     if (!m_txSocket || m_peerIp.isEmpty() || m_peerPort == 0)
@@ -248,18 +294,31 @@ void RedundancyPeer::sendHeartbeat()
     m_txSocket->writeDatagram(line, address, m_peerPort);
 }
 
+void RedundancyPeer::promoteToMaster()
+{
+    // 任期号取本机与对端的较大者再加一：谁接管谁就是最新的一任。
+    const int newEpoch = qMax(m_epoch, m_peerEpoch) + 1;
+    m_epoch = newEpoch;
+    m_peerLostEmitted = false;
+    m_peerStandbyCount = 0;
+    m_promoted = true;
+    setMaster(true);
+    emit promotedToMaster(newEpoch);
+}
+
 void RedundancyPeer::onTimeout()
 {
     sendHeartbeat();
-    if (m_roleLocked)
-        return; // 角色已锁定：只发心跳，不参与选举
     if (m_peer.isEmpty())
+        return; // 没有配置对端：无从判断失联
+    if (m_master)
+        return; // 主机：对端失联不影响本机继续演出
+    if (++m_missed < m_lostThreshold)
         return;
-    if (++m_missed >= 3) {
-        const bool peerWins = (m_peerPriority > m_priority)
-                           || (m_peerPriority == m_priority && !m_peerNodeId.isEmpty() && m_peerNodeId < m_nodeId);
-        setMaster(!peerWins);
-    }
+    if (m_peerLostEmitted)
+        return; // 已经报过失联：不重复触发
+    m_peerLostEmitted = true;
+    emit peerLost();
 }
 
 ShowApplication::ShowApplication(QObject *parent)
@@ -276,13 +335,90 @@ ShowApplication::ShowApplication(QObject *parent)
     });
     connect(&m_redundancy, &RedundancyPeer::peerClockReceived, this, [this](qint64 clockMs) {
         // 从机跟随主机时间：主机在跑时，从机的演出时间对齐过去。
-        if (!m_settings.redundancy.enabled || m_settings.redundancy.isMaster())
+        if (!m_settings.redundancy.enabled || m_redundancy.isMaster())
             return;
         if (!m_showRunning)
             return;
         if (qAbs(m_clock.currentMs() - clockMs) > 50)
             m_clock.seek(clockMs);
     });
+    // 角色变化：主机/从机与任期都要落回程序配置文件，下次启动按新角色进入。
+    connect(&m_redundancy, &RedundancyPeer::roleChanged, this, &ShowApplication::onRedundancyRoleChanged);
+    // 判定主机失联：从机接管并升为主机。
+    connect(&m_redundancy, &RedundancyPeer::peerLost, this, &ShowApplication::onRedundancyPeerLost);
+    // 升主：继续当前的表演运行。
+    connect(&m_redundancy, &RedundancyPeer::promotedToMaster, this, &ShowApplication::onRedundancyPromoted);
+}
+
+void ShowApplication::onRedundancyRoleChanged(bool isMaster)
+{
+    // 角色变了（升主或降级）：写回配置文件，界面与下次启动都看到一致的角色。
+    persistRedundancyRole(isMaster);
+    emit logMessage(1, isMaster ? QStringLiteral("本机已升为主机（任期 %1）").arg(m_redundancy.epoch())
+                                : QStringLiteral("本机降为从机（任期 %1）").arg(m_redundancy.epoch()));
+    emit statusChanged();
+}
+
+void ShowApplication::onRedundancyPeerLost()
+{
+    if (m_redundancy.isMaster())
+        return; // 本机是主机：对端失联不影响本机继续演出
+    emit logMessage(2, QStringLiteral("连续 %1 秒收不到主机心跳，本机接管")
+                           .arg(m_redundancy.lostThreshold()));
+    // 接管：任期 +1，本机成为主机。
+    m_redundancy.promoteToMaster();
+}
+
+void ShowApplication::onRedundancyPromoted(int epoch)
+{
+    emit logMessage(1, QStringLiteral("已接管为主机（任期 %1），继续当前表演").arg(epoch));
+    takeoverShow();
+}
+
+void ShowApplication::takeoverShow()
+{
+    if (!m_project) {
+        emit logMessage(2, QStringLiteral("接管失败：本机没有加载项目，无法继续演出"));
+        return;
+    }
+    if (m_showRunning) {
+        // 本机一直在跟着主机跑：演出本身继续运行，只是从「不下发指令」变成「下发指令」。
+        emit logMessage(1, QStringLiteral("接管完成：演出继续运行（当前 %1 ms）")
+                               .arg(m_clock.currentMs()));
+        emit statusChanged();
+        return;
+    }
+    // 本机没在跑：从主机最后的位置接着演，避免把已经演过的部分重放一遍。
+    const qint64 targetMs = qMax<qint64>(0, m_redundancy.peerClockMs());
+    m_clock.seek(targetMs);
+    const qint64 nowMs = m_clock.currentMs();
+    m_project->syncTime(nowMs);
+    m_timeline.setCurrentMs(nowMs);
+    for (auto &runtime : m_runtimes)
+        runtime->start();
+    m_clock.start();
+    m_showRunning = true;
+    m_project->startTimer(); // → showStarted / timeTick：分发给时间轴与所有队列
+    updateRedundancyLocalState();
+    emit statusChanged();
+    emit logMessage(1, QStringLiteral("接管完成：从 %1 继续演出").arg(nowMs));
+}
+
+void ShowApplication::persistRedundancyRole(bool isMaster)
+{
+    // 角色与任期写回程序配置文件：下次启动按新的角色进入（例如从机接管后仍是主机）。
+    m_settings.redundancy.mode = isMaster ? QStringLiteral("master") : QStringLiteral("slave");
+    m_settings.redundancy.epoch = m_redundancy.epoch();
+    QString error;
+    if (!m_settings.save(QString(), &error))
+        emit logMessage(3, QStringLiteral("热备配置保存失败: ") + error);
+}
+
+void ShowApplication::updateRedundancyLocalState()
+{
+    // 心跳里带上演出状态与项目标识：对端据此判断该接管的演出。
+    m_redundancy.setLocalShowRunning(m_showRunning);
+    m_redundancy.setLocalProjectId(m_project ? m_project->meta.id : QString());
 }
 
 bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings, QString *error)
@@ -295,6 +431,10 @@ bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings
         : QStringLiteral("%1:%2").arg(settings.peerIp, QString::number(settings.peerPort));
     m_redundancy.configure(settings.nodeId, settings.priority, peerText);
     m_redundancy.setPeerAddress(settings.peerIp, settings.peerPort);
+    // 任期号取配置与当前值的较大者：接管升主后不会被旧配置覆盖回去。
+    m_redundancy.setEpoch(qMax(settings.epoch, m_redundancy.epoch()));
+    m_settings.redundancy.epoch = m_redundancy.epoch();
+    m_redundancy.setLostThreshold(settings.lostThreshold);
     m_redundancy.stopListening();
     if (!settings.enabled) {
         m_redundancy.stop();
@@ -309,8 +449,13 @@ bool ShowApplication::applyRedundancySettings(const RedundancySettings &settings
         m_redundancy.stop();
         // 回到旧配置：旧配置仍然可用（端口没被占用的话）。
         m_settings.redundancy = previous;
-        m_redundancy.configure(previous.nodeId, previous.priority, previous.peerIp);
+        const QString previousPeerText = previous.peerIp.isEmpty()
+            ? QString()
+            : QStringLiteral("%1:%2").arg(previous.peerIp, QString::number(previous.peerPort));
+        m_redundancy.configure(previous.nodeId, previous.priority, previousPeerText);
         m_redundancy.setPeerAddress(previous.peerIp, previous.peerPort);
+        m_redundancy.setEpoch(qMax(previous.epoch, m_redundancy.epoch()));
+        m_redundancy.setLostThreshold(previous.lostThreshold);
         if (previous.enabled) {
             QString rollbackError;
             m_redundancy.setRoleLocked(previous.isMaster());
@@ -335,14 +480,17 @@ QString ShowApplication::redundancyStatus() const
 {
     if (!m_settings.redundancy.enabled)
         return QStringLiteral("未启用");
-    QString status = m_settings.redundancy.isMaster() ? QStringLiteral("主机")
-                                                        : QStringLiteral("从机");
+    QString status = m_redundancy.isMaster() ? QStringLiteral("主机")
+                                              : QStringLiteral("从机");
+    status += QStringLiteral(" · 任期 %1").arg(m_redundancy.epoch());
     status += QStringLiteral(" · 监听 %1").arg(m_redundancy.listenEndpoint());
     const QString peer = m_redundancy.peerEndpoint();
     if (!peer.isEmpty())
         status += QStringLiteral(" · 对端 %1").arg(peer);
     status += m_redundancy.peerSeen() ? QStringLiteral(" · 对端在线")
                                        : QStringLiteral(" · 对端未上线");
+    if (m_redundancy.isPromoted())
+        status += QStringLiteral(" · 已接管主机");
     return status;
 }
 
@@ -350,6 +498,7 @@ ShowApplication::~ShowApplication()
 {
     stopShow();
     stopControl();
+    m_redundancy.stop();
     clearRuntime();
 }
 
@@ -360,7 +509,7 @@ void ShowApplication::clearRuntime()
     m_runtimes.clear();
     m_ownedGateways.clear();
     m_gateways.clear();
-    m_redundancy.stop();
+    // 热备心跳不停：换项目、关闭项目都要保持主备关系。
 }
 
 void ShowApplication::syncShowWindowToQueues()
@@ -624,6 +773,8 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
     if (m_project->redundancy.enabled && !m_settings.redundancy.enabled) {
         emit logMessage(2, QStringLiteral("项目里开启了热备，但程序配置未开启，请在「热备设置」中开启"));
     }
+    // 心跳里带上项目标识：对端能看到两台机器跑的是不是同一个项目。
+    updateRedundancyLocalState();
 
     emit statusChanged();
     return true;
@@ -691,6 +842,7 @@ bool ShowApplication::newProject(const QString &name, QString *error)
     }
     emit statusChanged();
     emit logMessage(1, QStringLiteral("已新建项目: ") + m_project->meta.name);
+    updateRedundancyLocalState();
     Q_UNUSED(error)
     return true;
 }
@@ -705,6 +857,7 @@ void ShowApplication::closeProject()
     m_clock.stop();
     m_clock.seek(0);
     m_timeline.setCurrentMs(0);
+    updateRedundancyLocalState();
     emit statusChanged();
     emit logMessage(1, QStringLiteral("已关闭项目"));
 }
@@ -877,6 +1030,7 @@ void ShowApplication::startShow()
     m_clock.start();
     m_showRunning = true;
     m_project->startTimer(); // → showStarted / timeTick：分发给时间轴与所有队列
+    updateRedundancyLocalState();
     emit statusChanged();
     emit logMessage(1, QStringLiteral("演出已开始"));
     // 运行期检查：没有可用网关时事件无法下发，此处提示但不阻止演出。
@@ -894,6 +1048,7 @@ void ShowApplication::stopShow()
     for (auto &runtime : m_runtimes)
         runtime->stop();
     m_showRunning = false;
+    updateRedundancyLocalState();
     emit statusChanged();
     emit logMessage(1, QStringLiteral("演出已停止"));
 }
@@ -908,6 +1063,7 @@ void ShowApplication::pauseShow()
     for (auto &runtime : m_runtimes)
         runtime->stop();
     m_showRunning = false;
+    updateRedundancyLocalState();
     emit statusChanged();
     emit logMessage(1, QStringLiteral("演出已暂停，当前时间保留"));
 }

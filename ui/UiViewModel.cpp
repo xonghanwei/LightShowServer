@@ -755,6 +755,9 @@ QVariantMap UiViewModel::redundancySettings() const
     map.insert(QStringLiteral("listenPort"), static_cast<int>(settings.listenPort));
     map.insert(QStringLiteral("peerIp"), settings.peerIp);
     map.insert(QStringLiteral("peerPort"), static_cast<int>(settings.peerPort));
+    // 任期号由协议维护（接管时 +1），界面只读不写。
+    map.insert(QStringLiteral("epoch"), settings.epoch);
+    map.insert(QStringLiteral("lostThreshold"), settings.lostThreshold);
     map.insert(QStringLiteral("configPath"), m_app.settings().filePath);
     return map;
 }
@@ -779,6 +782,10 @@ bool UiViewModel::setRedundancySettings(const QVariantMap &changes)
                           .toString().trimmed();
     settings.peerPort = static_cast<quint16>(
         qBound(1, changes.value(QStringLiteral("peerPort"), int(settings.peerPort)).toInt(), 65535));
+    // 判定主机失联的阈值（心跳每秒一次，这里是连续丢失的次数）。
+    settings.lostThreshold = qBound(
+        1, changes.value(QStringLiteral("lostThreshold"), settings.lostThreshold).toInt(), 600);
+    // 任期号不在这里改：由协议在接管时递增，界面提交的设置保留当前任期。
 
     QString error;
     if (!m_app.applyRedundancySettings(settings, &error)) {

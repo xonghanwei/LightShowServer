@@ -104,6 +104,8 @@ QJsonObject ShowSettings::toJson() const
     redundancyObj.insert(QStringLiteral("listenPort"), static_cast<int>(redundancy.listenPort));
     redundancyObj.insert(QStringLiteral("peerIp"), redundancy.peerIp);
     redundancyObj.insert(QStringLiteral("peerPort"), static_cast<int>(redundancy.peerPort));
+    redundancyObj.insert(QStringLiteral("epoch"), redundancy.epoch);
+    redundancyObj.insert(QStringLiteral("lostThreshold"), redundancy.lostThreshold);
     obj.insert(QStringLiteral("redundancy"), redundancyObj);
     return obj;
 }
@@ -128,6 +130,9 @@ ShowSettings ShowSettings::fromJson(const QJsonObject &obj)
         redundancyObj.value(QStringLiteral("peerIp")).toString(QStringLiteral("127.0.0.1"));
     settings.redundancy.peerPort =
         static_cast<quint16>(redundancyObj.value(QStringLiteral("peerPort")).toInt(19010));
+    settings.redundancy.epoch = redundancyObj.value(QStringLiteral("epoch")).toInt(0);
+    settings.redundancy.lostThreshold =
+        qBound(1, redundancyObj.value(QStringLiteral("lostThreshold")).toInt(3), 600);
     return settings;
 }
 

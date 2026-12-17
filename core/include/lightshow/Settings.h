@@ -19,6 +19,8 @@ struct RedundancySettings {
     quint16 listenPort = 19010;                       // UDP 监听端口
     QString peerIp = QStringLiteral("127.0.0.1");    // 对端（另一台机器）地址
     quint16 peerPort = 19010;                         // 对端端口
+    int epoch = 0;                // 任期号：每次接管 +1，用于双主仲裁
+    int lostThreshold = 3;        // 判定主机失联的连续心跳丢失次数（心跳每秒一次）
 
     /** 主机模式：不下发指令，做主控；从机模式：跟随主机时间，待命。 */
     bool isMaster() const { return mode != QStringLiteral("slave"); }

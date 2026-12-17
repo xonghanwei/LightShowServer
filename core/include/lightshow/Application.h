@@ -51,7 +51,18 @@ private:
     bool m_running = false;
 };
 
-/** 双机热备基础：心跳、角色选举、主备切换。 */
+/**
+ * 双机热备基础：心跳、角色选举、主备切换。
+ *
+ * 协议（UDP + JSON 行）：
+ *   - 双方每秒互发心跳：{nodeId, priority, role, epoch, clockMs, showRunning, projectId}
+ *   - epoch 是「任期号」：主机每次接管都会 +1。对端看到的任期更大就自动降级，
+ *     避免主死机后旧主机复活造成双主同时下发指令。
+ *   - 从机连续 lostThreshold 次收不到主机心跳即判定主机失联，触发接管。
+ *
+ * 网络分区时两边可能同时下发指令（两台机器没有法定人数机制）；
+ * 网络恢复后任期号更大的那台保持主机，另一台自动降级，冲突随之解除。
+ */
 class RedundancyPeer : public QObject {
     Q_OBJECT
 public:
@@ -62,6 +73,16 @@ public:
     void stop();
     bool isMaster() const { return m_master; }
     void setLocalClockMs(qint64 ms) { m_localClockMs = ms; }
+    /** 本机演出是否在运行：写进心跳，让对端知道该接管的演出状态。 */
+    void setLocalShowRunning(bool running) { m_localShowRunning = running; }
+    /** 本机项目标识：写进心跳，对端项目不一致时给出提示。 */
+    void setLocalProjectId(const QString &projectId) { m_localProjectId = projectId; }
+    /**
+     * 按配置设定初始角色：
+     *  - 锁定后不参与「按优先级的自动选举」；
+     *  - 但主机失联时从机仍可接管升主；
+     *  - 对端任期更大时仍会自动降级（防双主）。
+     */
     void setRoleLocked(bool master);
     bool isRoleLocked() const { return m_roleLocked; }
     bool listen(const QString &ip, quint16 port, QString *error = nullptr);
@@ -73,6 +94,30 @@ public:
     qint64 peerClockMs() const { return m_peerClockMs; }
     bool peerSeen() const { return !m_peerNodeId.isEmpty(); }
     QString peerNodeId() const { return m_peerNodeId; }
+    /** 对端是否报告演出在运行：接管时要沿用它继续演出。 */
+    bool peerShowRunning() const { return m_peerShowRunning; }
+    /** 对端项目标识：与本机不一致时说明两台机器跑的不是同一个项目。 */
+    QString peerProjectId() const { return m_peerProjectId; }
+    /** 对端角色：心跳里的 master / standby。 */
+    bool peerIsMaster() const { return m_peerIsMaster; }
+    /** 连续丢失心跳次数（达到阈值即判定主机失联）。 */
+    int missedCount() const { return m_missed; }
+    /** 判定主机失联所需连续丢失的心跳次数。 */
+    void setLostThreshold(int count) { m_lostThreshold = qMax(1, count); }
+    int lostThreshold() const { return m_lostThreshold; }
+    /** 任期号：接管时递增，用于双主仲裁。 */
+    int epoch() const { return m_epoch; }
+    void setEpoch(int epoch) { m_epoch = epoch; }
+    /** 对端任期号。 */
+    int peerEpoch() const { return m_peerEpoch; }
+    /** 本机是否因为主机失联而接管升主。 */
+    bool isPromoted() const { return m_promoted; }
+
+    /**
+     * 接管：从机升为主机，任期号 +1（取本机与对端任期的较大者再加一）。
+     * 发出 roleChanged 与 promotedToMaster 两个信号。
+     */
+    void promoteToMaster();
 
     void onPeerHeartbeat(const QByteArray &line);
 
@@ -80,6 +125,10 @@ signals:
     void roleChanged(bool isMaster);
     void heartbeatReady(const QByteArray &line);
     void peerClockReceived(qint64 clockMs);
+    /** 判定主机失联：从机据此接管演出。 */
+    void peerLost();
+    /** 角色升级：从机接管后成为主机。 */
+    void promotedToMaster(int epoch);
 
 private slots:
     void onTimeout();
@@ -88,6 +137,8 @@ private slots:
 private:
     void setMaster(bool master);
     void sendHeartbeat();
+    /** 按优先级与节点标识比较：返回 true 表示对端应当当主机。 */
+    bool peerWins() const;
 
     QTimer m_timer;
     QString m_nodeId = QStringLiteral("A");
@@ -100,6 +151,18 @@ private:
     int m_peerPriority = -1;
     qint64 m_peerClockMs = 0;
     bool m_roleLocked = false;
+    bool m_localShowRunning = false;
+    QString m_localProjectId;
+    bool m_peerShowRunning = false;
+    QString m_peerProjectId;
+    bool m_peerIsMaster = true;
+    bool m_peerRoleKnown = false; // 对端心跳里是否带了角色字段
+    int m_lostThreshold = 3;   // 连续 3 秒收不到心跳即判定主机失联
+    int m_epoch = 0;           // 本机任期号
+    int m_peerEpoch = 0;       // 对端任期号
+    bool m_peerLostEmitted = false;
+    int m_peerStandbyCount = 0; // 连续看到「对端也是从机」的次数
+    bool m_promoted = false;    // 是否因主机失联而接管升主
     class QUdpSocket *m_rxSocket = nullptr;
     class QUdpSocket *m_txSocket = nullptr;
     QString m_peerIp;
@@ -195,6 +258,14 @@ signals:
     void statusChanged();
     void eventDispatched(const QString &eventId, const ls::CommandResult &result);
 
+private slots:
+    /** 热备角色变化（升主或降级）：把角色与任期写回程序配置文件。 */
+    void onRedundancyRoleChanged(bool isMaster);
+    /** 判定主机失联：从机据此接管。 */
+    void onRedundancyPeerLost();
+    /** 接管升主：继续当前的表演运行。 */
+    void onRedundancyPromoted(int epoch);
+
 private:
     void dispatchEvent(const QString &queueId, const QString &eventId, const EventPayload &payload);
     /**
@@ -212,6 +283,12 @@ private:
     /** 把项目表演区间同步给所有队列，供触发门禁与 UI 灰显保持一致。 */
     void syncShowWindowToQueues();
     void configureRedundancy();
+    /** 接管演出：本地没在跑时从主机最后的位置接着演；已在跑则保持运行。 */
+    void takeoverShow();
+    /** 把当前角色与任期写回程序配置文件：下次启动按新角色进入。 */
+    void persistRedundancyRole(bool isMaster);
+    /** 心跳里带本地状态：演出是否在跑、项目标识。 */
+    void updateRedundancyLocalState();
 
     std::unique_ptr<Project> m_project;
     ls::ShowSettings m_settings;

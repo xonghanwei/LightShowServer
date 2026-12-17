@@ -32,6 +32,8 @@ Rectangle {
     property int listenPortValue: 19010
     property string peerIpValue: "127.0.0.1"
     property int peerPortValue: 19010
+    /** 判定主机失联：连续丢失多少次心跳（心跳每秒一次）。 */
+    property int lostThresholdValue: 3
     // 回填标记：读配置时不触发提交，避免刚打开就重写文件。
     // 初值为 true：组件创建期间 SpinBox 会把 value 重置为 from，
     // 那次回调不能当成用户改动把默认值写回配置文件。
@@ -53,6 +55,7 @@ Rectangle {
         root.listenPortValue = settings.listenPort !== undefined ? settings.listenPort : 19010
         root.peerIpValue = settings.peerIp !== undefined ? settings.peerIp : "127.0.0.1"
         root.peerPortValue = settings.peerPort !== undefined ? settings.peerPort : 19010
+        root.lostThresholdValue = settings.lostThreshold !== undefined ? settings.lostThreshold : 3
 
         // 属性 → 控件只在这里发生；控件 → 属性靠各自的 onXxx 回调。
         enabledCheck.checked = root.enabledValue
@@ -64,6 +67,7 @@ Rectangle {
         listenPortSpin.value = root.listenPortValue
         peerIpField.text = root.peerIpValue
         peerPortSpin.value = root.peerPortValue
+        lostThresholdSpin.value = root.lostThresholdValue
         // 复位放到下一轮事件循环：SpinBox 钳制触发的回调也在这一轮里。
         Qt.callLater(function () { root.loading = false })
     }
@@ -80,6 +84,7 @@ Rectangle {
         root.listenPortValue = listenPortSpin.value
         root.peerIpValue = peerIpField.text
         root.peerPortValue = peerPortSpin.value
+        root.lostThresholdValue = lostThresholdSpin.value
 
         const changes = {
             "enabled": root.enabledValue,
@@ -89,7 +94,8 @@ Rectangle {
             "listenIp": root.listenIpValue,
             "listenPort": root.listenPortValue,
             "peerIp": root.peerIpValue,
-            "peerPort": root.peerPortValue
+            "peerPort": root.peerPortValue,
+            "lostThreshold": root.lostThresholdValue
         }
         const ok = root.controller.setRedundancySettings(changes)
         // 提交失败时（端口被占用等）把表单恢复成后端的实际状态。
@@ -97,10 +103,42 @@ Rectangle {
             root.loadValues()
         return ok
     }
+    /**
+     * 跟随后端的角色：从机接管后会自动升为主机，这里把单选框回填成新角色。
+     * 回填不写配置文件（配置由后端在角色变化时落盘）。
+     */
+    function syncRoleFromBackend() {
+        if (!root.controller)
+            return
+        const settings = root.controller.redundancySettings()
+        const mode = settings.mode === "slave" ? "slave" : "master"
+        if (mode === root.modeValue)
+            return
+        root.loading = true
+        root.modeValue = mode
+        masterRadio.checked = mode !== "slave"
+        slaveRadio.checked = mode === "slave"
+        Qt.callLater(function () { root.loading = false })
+    }
 
 // 组件全部创建完成后再回填：SpinBox 的 from/to 此时才生效，
     // 否则赋过去的端口会被默认边界钳成 1。
     Component.onCompleted: Qt.callLater(root.loadValues)
+    // 后端状态一变就同步角色：从机接管升主后单选框立刻回填。
+    Connections {
+        target: root.controller
+        function onStatusChanged() {
+            root.syncRoleFromBackend()
+        }
+    }
+    // 角色跟随：后端自动接管升主后，单选框要回填成新的角色。
+    Timer {
+        id: roleSyncTimer
+        interval: 1000
+        repeat: true
+        running: true
+        onTriggered: root.syncRoleFromBackend()
+    }
     // 卡片内容：标题行 + 表单区。列布局按内容算出卡片高度。
     ColumnLayout {
         id: column
@@ -310,6 +348,25 @@ Rectangle {
                 }
             }
 
+            Text { text: qsTr("失联判定"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 2; Layout.row: 2 }
+            SpinBox {
+                id: lostThresholdSpin
+                objectName: "redundancyLostThresholdSpin"
+                Layout.preferredWidth: 60
+                font.pixelSize: 10
+                from: 1
+                to: 600
+                editable: true
+                implicitHeight: 18
+                Layout.column: 3
+                Layout.row: 2
+                // 单位是秒：连续收不到这么多次心跳即判定主机失联。
+                onValueModified: {
+                    root.lostThresholdValue = value
+                    root.apply()
+                }
+            }
+
             Text {
                 objectName: "redundancyConfigPathText"
                 text: root.controller
@@ -318,8 +375,8 @@ Rectangle {
                 color: "#8C8C8C"
                 font.pixelSize: 10
                 elide: Text.ElideMiddle
-                Layout.column: 2
-                Layout.columnSpan: 5
+                Layout.column: 4
+                Layout.columnSpan: 3
                 Layout.row: 2
                 Layout.fillWidth: true
             }
