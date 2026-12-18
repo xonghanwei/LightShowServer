@@ -36,6 +36,10 @@ bool ShowTypeRegistry::isCompatible(const QString &queueTypeId, const QString &e
         return false;
     if (queueTypeId == eventTypeId)
         return true;
+    // 自定义队列接受所有事件类型：自定义的语义就是“这条轨道什么都能放”，
+    // 插件提供的音视频卡片也能直接拖进去。
+    if (queueTypeId == showTypeIdToString(ShowTypeId::Custom))
+        return true;
     auto it = m_types.constFind(queueTypeId);
     if (it == m_types.constEnd())
         return false;

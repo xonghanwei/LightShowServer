@@ -204,6 +204,9 @@ void TestCore::typeRegistry()
     QVERIFY(registry.isCompatible(QStringLiteral("led"), QStringLiteral("power")));
     QVERIFY(!registry.isCompatible(QStringLiteral("power"), QStringLiteral("light")));
     QVERIFY(!registry.isCompatible(QStringLiteral("unknown"), QStringLiteral("light")));
+    // 自定义队列接受所有事件类型：自定义的语义就是这条轨道什么都能放。
+    QVERIFY(registry.isCompatible(QStringLiteral("custom"), QStringLiteral("light")));
+    QVERIFY(registry.isCompatible(QStringLiteral("custom"), QStringLiteral("av.cmd.pause")));
     QVERIFY(registry.createQueue(QStringLiteral("light")) != nullptr);
     QVERIFY(registry.createEvent(QStringLiteral("av")) != nullptr);
 }
@@ -1397,8 +1400,12 @@ void TestCore::avPlaybackEventCards()
                  "未选中时的事件卡片外框不应是蓝色");
     }
 
-    // 卡片可放进内置的「音视频播放」队列。
-    QVERIFY(registry.isCompatible(QStringLiteral("av"), typeIds.first()));
+    // 卡片可放进内置的「音视频播放」队列（插件声明的兼容队列）。
+    QVERIFY2(registry.isCompatible(QStringLiteral("av"), typeIds.first()),
+             qPrintable(QStringLiteral("插件卡片与 av 队列不兼容: %1").arg(typeIds.first())));
+    // 每个卡片都要能拖进 av 队列。
+    for (const QString &typeId : typeIds)
+        QVERIFY2(registry.isCompatible(QStringLiteral("av"), typeId), qPrintable(typeId));
     auto queue = registry.createQueue(QStringLiteral("av"));
     QVERIFY(queue);
     auto event = registry.createEvent(typeIds.first());

@@ -38,6 +38,7 @@ private slots:
     void contentCardLayout();
     void eventPaletteWindowAndScrollBar();
     void queuePanelRedesign();
+    void paletteCardDropToSameTypeQueue();
     void gatewayConfigWindow();
     void queuePropertiesWindow();
     void timelineTickRendering();
@@ -878,6 +879,78 @@ void TestUi::eventPaletteWindowAndScrollBar()
 
     // 主界面提供打开事件卡片弹窗的菜单入口。
     QVERIFY(findObject(QStringLiteral("eventPaletteMenuItem")) != nullptr);
+}
+
+/**
+ * 事件卡片能拖放到同类型的队列里：
+ * 从事件卡片库拖一张「音视频」卡片到音视频队列，队列里应多出一个事件。
+ */
+void TestUi::paletteCardDropToSameTypeQueue()
+{
+    QVERIFY(m_viewModel->newProject(QStringLiteral("卡片拖放")));
+    // 加载音视频播放事件插件：卡片由插件提供。
+    QString pluginError;
+    QCOMPARE(ls::EventPluginManager::instance().loadFile(LS_AV_PLAYBACK_PLUGIN_PATH, &pluginError), 1);
+    QVERIFY(m_viewModel->addQueue(QStringLiteral("av")));
+    const QString queueId = m_viewModel->queues().first().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QVERIFY(!queueId.isEmpty());
+    QTest::qWait(300);
+
+    // 打开事件卡片库，切到「音视频」分类。
+    auto *paletteWindow = qobject_cast<QQuickWindow *>(
+        findObject(QStringLiteral("eventPaletteWindow")));
+    QVERIFY(paletteWindow != nullptr);
+    paletteWindow->show();
+    QTest::qWait(300);
+    QObject *tabs = paletteWindow->findChild<QObject *>(
+        QStringLiteral("eventCategoryTabRepeater"));
+    QVERIFY(tabs != nullptr);
+    QQuickItem *avTab = nullptr;
+    for (int i = 0; i < tabs->property("count").toInt(); ++i) {
+        QQuickItem *item = nullptr;
+        QMetaObject::invokeMethod(tabs, "itemAt", Q_RETURN_ARG(QQuickItem *, item),
+                                  Q_ARG(int, i));
+        if (item && item->property("text").toString() == QStringLiteral("音视频"))
+            avTab = item;
+    }
+    QVERIFY(avTab != nullptr);
+    QTest::mouseClick(paletteWindow, Qt::LeftButton, Qt::NoModifier, centerOf(avTab));
+    QTest::qWait(300);
+
+    // 找一张音视频卡片（内置 av 类型，与音视频队列同类型）。
+    QObject *cards = paletteWindow->findChild<QObject *>(
+        QStringLiteral("paletteCardRepeater"));
+    QVERIFY(cards != nullptr);
+    QQuickItem *card = delegateByName(cards, QStringLiteral("paletteItem-av"));
+    QVERIFY(card != nullptr);
+
+    // 目标：主窗口里音视频队列的事件轨道容器。
+    QObject *queuesRepeater = findObject(QStringLiteral("queuesRepeater"));
+    QVERIFY(queuesRepeater != nullptr);
+    QQuickItem *queueCard = delegateByName(queuesRepeater, QStringLiteral("queueCard-") + queueId);
+    QVERIFY(queueCard != nullptr);
+    QQuickItem *track = queueCard->findChild<QQuickItem *>(
+        QStringLiteral("queueEventFlick-") + queueId);
+    QVERIFY(track != nullptr);
+
+    // 放置的前置条件：卡片类型与队列兼容（跨窗口拖放无法在无显示环境模拟，
+    // 这里验证放置会被接受的那一环）。
+    QVERIFY2(m_viewModel->canAddEvent(queueId, QStringLiteral("av.cmd.pause")),
+             "插件卡片不能放进音视频队列");
+    // 自定义队列接受所有事件类型：自定义的语义就是这条轨道什么都能放。
+    QVERIFY(m_viewModel->addQueue(QStringLiteral("custom")));
+    const QString customQueueId = m_viewModel->queues().last().toMap()
+                                      .value(QStringLiteral("id")).toString();
+    QVERIFY(m_viewModel->canAddEvent(customQueueId, QStringLiteral("av.cmd.pause")));
+    const int before = m_viewModel->queues().first().toMap()
+                           .value(QStringLiteral("events")).toList().size();
+    QVERIFY(m_viewModel->addEvent(queueId, QStringLiteral("av.cmd.pause"), 0));
+    const int after = m_viewModel->queues().first().toMap()
+                          .value(QStringLiteral("events")).toList().size();
+    QCOMPARE(after, before + 1);
+    paletteWindow->hide();
+    ls::EventPluginManager::instance().clear();
 }
 
 void TestUi::queuePanelRedesign()

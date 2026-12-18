@@ -26,6 +26,8 @@ Rectangle {
     property int dragOriginalIndex: -1
     property int dropTargetIndex: -1
     property bool hourStepArmed: false      // Shift+Tab 后进入 1 小时步进待命状态
+    /** 拖放提示：拖进来的事件与队列不兼容时给出原因（不兼容就放不进去）。 */
+    property string dropHintText: ""
 
     // 选中队列时清除事件选择，保证同一时刻只有一张事件卡片高亮。
     // 网关选项：默认网关 + 项目里已配置的网关。
@@ -483,6 +485,16 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
+                    // 拖放提示（事件类型与队列不兼容时说明原因）
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.dropHintText !== ""
+                        text: root.dropHintText
+                        color: "#C62828"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
                     Flickable {
                         id: flick
                         objectName: "queueFlick"
@@ -917,9 +929,17 @@ Rectangle {
                                                         anchors.fill: parent
                                                         keys: ["eventType"]
                                                         onEntered: function (drag) {
-                                                            drag.accepted = root.controller
-                                                                && root.controller.canAddEvent(queueId,
-                                                                                               drag.getDataAsString("eventType"))
+                                                            const typeId = drag.getDataAsString("eventType")
+                                                            const accepted = root.controller
+                                                                && root.controller.canAddEvent(queueId, typeId)
+                                                            drag.accepted = accepted
+                                                            // 不能放时说明原因：否则看起来像拖放坏了。
+                                                            root.dropHintText = accepted
+                                                                ? ""
+                                                                : qsTr("该事件类型不能放进「%1」队列").arg(queueData.name)
+                                                        }
+                                                        onExited: function (drag) {
+                                                            root.dropHintText = ""
                                                         }
                                                         onDropped: function (drag) {
                                                             if (!root.controller)
