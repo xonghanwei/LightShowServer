@@ -17,7 +17,10 @@ add_executable(tst_viewmodel
     ${CMAKE_SOURCE_DIR}/ui/UiViewModel.h
 )
 target_include_directories(tst_viewmodel PRIVATE ${CMAKE_SOURCE_DIR}/ui)
+target_compile_definitions(tst_viewmodel PRIVATE
+    LS_AV_PLAYBACK_PLUGIN_PATH="$<TARGET_FILE:ls_events_av_playback>")
 target_link_libraries(tst_viewmodel PRIVATE LightShowCore Qt6::Test Qt6::Core)
+add_dependencies(tst_viewmodel ls_events_av_playback)
 add_test(NAME tst_viewmodel COMMAND tst_viewmodel)
 
 if(Qt6Qml_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOUND)

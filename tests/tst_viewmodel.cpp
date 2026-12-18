@@ -1,5 +1,7 @@
 #include "UiViewModel.h"
 
+#include "lightshow/ComponentPlugin.h"
+
 #include <QFile>
 #include <QHash>
 #include <QJsonArray>
@@ -26,6 +28,7 @@ private slots:
     void directoryListing();
     void drivesAndDefaultDirectory();
     void closeProject();
+    void avPlaybackCardsInPalette();
 };
 
 void TestViewModel::projectWorkflow()
@@ -708,6 +711,52 @@ void TestViewModel::closeProject()
     // 关闭后不能再改项目属性（没有项目可改）。
     QVERIFY(!vm.setProjectProperties({{QStringLiteral("name"), QStringLiteral("改名字")}}));
     QVERIFY(!vm.addQueue(QStringLiteral("light")));
+}
+
+/**
+ * 音视频播放事件插件的 16 张卡片进入调色板：
+ * 名称与指令表一致、按 guid 1~16 排列，并可放进「音视频播放」队列。
+ */
+void TestViewModel::avPlaybackCardsInPalette()
+{
+    // 插件要在视图模型之前加载：调色板是在视图模型构造时按当前类型注册表生成的。
+    QString error;
+    QCOMPARE(ls::EventPluginManager::instance().loadFile(LS_AV_PLAYBACK_PLUGIN_PATH, &error), 1);
+
+    UiViewModel vm;
+    const QVariantList palette = vm.palette();
+    QStringList avTypes;
+    QStringList avNames;
+    for (const QVariant &entry : palette) {
+        const QVariantMap item = entry.toMap();
+        if (item.value(QStringLiteral("category")).toString() != QStringLiteral("音视频"))
+            continue;
+        const QString typeId = item.value(QStringLiteral("typeId")).toString();
+        if (!typeId.startsWith(QStringLiteral("av.g")))
+            continue;
+        avTypes.append(typeId);
+        avNames.append(item.value(QStringLiteral("name")).toString());
+    }
+
+    // 16 张卡片，名称与设备指令表一致。
+    QCOMPARE(avTypes.size(), 16);
+    QCOMPARE(avNames.first(), QStringLiteral("加载文件"));
+    QCOMPARE(avNames.last(), QStringLiteral("列表模式"));
+    // 顺序按 guid 1~16（类型 id 里带 gNN）。
+    for (int i = 0; i < avTypes.size(); ++i) {
+        QVERIFY2(avTypes.at(i).contains(QStringLiteral("g%1").arg(i + 1, 2, 10, QChar('0'))),
+                 qPrintable(avTypes.at(i)));
+    }
+
+    // 卡片能放进「音视频播放」队列。
+    QVERIFY(vm.newProject(QStringLiteral("音视频卡片测试")));
+    QVERIFY(vm.addQueue(QStringLiteral("av")));
+    const QString queueId = vm.queues().first().toMap().value(QStringLiteral("id")).toString();
+    QVERIFY(vm.canAddEvent(queueId, avTypes.first()));
+    QVERIFY(vm.addEvent(queueId, avTypes.first(), 0));
+    QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("events")).toList().size(), 1);
+
+    ls::EventPluginManager::instance().clear();
 }
 
 QTEST_GUILESS_MAIN(TestViewModel)

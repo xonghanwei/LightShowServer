@@ -116,6 +116,15 @@ int main(int argc, char *argv[])
         }
     }
 
+    // 自动加载程序目录下的事件插件：事件卡片库里的卡片随程序启动即可用，
+    // 不用再手动带 --plugin 参数（没带参数时插件不加载，卡片就看不见）。
+    // 必须在视图模型构造之前加载：调色板是在视图模型构造时按当前类型注册表生成的。
+    {
+        const QString pluginDir = QCoreApplication::applicationDirPath() + QStringLiteral("/plugins");
+        QString pluginError;
+        ls::EventPluginManager::instance().loadDirectory(pluginDir, &pluginError);
+    }
+
     UiViewModel viewModel;
     if (parser.isSet(QStringLiteral("project"))) {
         QString error;
