@@ -57,6 +57,8 @@ private slots:
     void redundancyUdpExchange();
     void redundancyProtocolFields();
     void redundancyEpochArbitration();
+    void redundancyBothMasterResolvedByStartTime();
+    void redundancyDemotionIsPersisted();
     void redundancyPeerLostPromotes();
     void redundancyTakeoverContinuesShow();
     void redundancyTakeoverStartsShowAtPeerPosition();
@@ -1913,8 +1915,92 @@ void TestCore::redundancyEpochArbitration()
     QVERIFY(!other.isMaster());
 }
 
-/** 主机失联判定与接管升主：连续丢失达到阈值后从机升主，任期号 +1。 */
-void TestCore::redundancyPeerLostPromotes()
+/**
+ * 双主冲突：两边都是主机时按启动时间仲裁，启动早的当主机，晚的降为从机。
+ * 被降级的一方要把「从机」写回配置文件，下次启动不再抢主机。
+ */
+void TestCore::redundancyBothMasterResolvedByStartTime()
+{
+    // 本机启动更晚：对端启动更早 → 本机降为从机。
+    ls::RedundancyPeer peer;
+    peer.configure(QStringLiteral("B"), 9, QStringLiteral("127.0.0.1:19010"));
+    peer.setRoleLocked(true); // 配置里选的是主机
+    peer.setEpoch(2);
+    peer.setLocalStartTimeMs(2000);
+    QVERIFY(peer.isMaster());
+
+    QSignalSpy demotedSpy(&peer, &ls::RedundancyPeer::demotedByPeer);
+    QVERIFY(demotedSpy.isValid());
+
+    // 对端也是主机、任期相同，但启动更早：启动早的当主机。
+    peer.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":1,\"role\":\"master\",\"epoch\":2,"
+                          "\"clockMs\":100,\"startTimeMs\":1000}");
+    QVERIFY(!peer.isMaster());
+    QCOMPARE(demotedSpy.count(), 1);
+
+    // 本机启动更早：对端启动更晚 → 本机保持主机（对端会自己降级）。
+    ls::RedundancyPeer earlier;
+    earlier.configure(QStringLiteral("A"), 1, QStringLiteral("127.0.0.1:19010"));
+    earlier.setRoleLocked(true);
+    earlier.setEpoch(2);
+    earlier.setLocalStartTimeMs(1000);
+    earlier.onPeerHeartbeat("{\"nodeId\":\"B\",\"priority\":9,\"role\":\"master\",\"epoch\":2,"
+                            "\"clockMs\":100,\"startTimeMs\":2000}");
+    QVERIFY(earlier.isMaster());
+
+    // 拿不到启动时间（老版本对端）：退回按优先级仲裁。
+    ls::RedundancyPeer legacy;
+    legacy.configure(QStringLiteral("C"), 1, QStringLiteral("127.0.0.1:19010"));
+    legacy.setRoleLocked(true);
+    legacy.setEpoch(2);
+    legacy.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":9,\"role\":\"master\",\"epoch\":2,"
+                            "\"clockMs\":100}");
+    QVERIFY(!legacy.isMaster());
+}
+
+/** 应用层：双主仲裁降级后，配置文件里的启动角色改成从机。 */
+void TestCore::redundancyDemotionIsPersisted()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/show-settings.json");
+
+    ls::ShowSettings settings;
+    settings.filePath = path;
+    settings.redundancy.enabled = true;
+    settings.redundancy.mode = QStringLiteral("master");
+    settings.redundancy.nodeId = QStringLiteral("B");
+    settings.redundancy.listenIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.listenPort = 39481;
+    settings.redundancy.peerIp = QStringLiteral("127.0.0.1");
+    settings.redundancy.peerPort = 39482;
+    settings.redundancy.epoch = 3;
+    QString error;
+    QVERIFY2(settings.save(QString(), &error), qPrintable(error));
+    qputenv("LIGHTSHOW_SETTINGS_FILE", path.toUtf8());
+
+    {
+        ls::ShowApplication app;
+        // 程序启动时按配置项进入主机。
+        QVERIFY(app.isRedundancyMaster());
+
+        // 对端也是主机、任期相同，但启动更早：本机降为从机。
+        app.onPeerHeartbeat("{\"nodeId\":\"A\",\"priority\":1,\"role\":\"master\",\"epoch\":3,"
+                            "\"clockMs\":100,\"startTimeMs\":1}");
+        QVERIFY(!app.isRedundancyMaster());
+
+        // 降级结果写回配置文件：下次启动以从机进入。
+        const ls::ShowSettings reloaded = ls::ShowSettings::load(path, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(reloaded.redundancy.mode, QStringLiteral("slave"));
+        QCOMPARE(reloaded.redundancy.epoch, 3);
+        // 界面上的启动角色也变成从机。
+        QCOMPARE(app.settings().redundancy.mode, QStringLiteral("slave"));
+    }
+    qunsetenv("LIGHTSHOW_SETTINGS_FILE");
+}
+
+/** 主机失联判定与接管升主：连续丢失达到阈值后从机升主，任期号 +1。 */void TestCore::redundancyPeerLostPromotes()
 {
     ls::RedundancyPeer peer;
     peer.configure(QStringLiteral("B"), 1, QStringLiteral("127.0.0.1:19010"));

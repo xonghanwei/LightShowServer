@@ -7,6 +7,7 @@
 #include "lightshow/Settings.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -235,6 +236,7 @@ void RedundancyPeer::onPeerHeartbeat(const QByteArray &line)
     m_peerEpoch = obj.value(QStringLiteral("epoch")).toInt(0);
     m_peerShowRunning = obj.value(QStringLiteral("showRunning")).toBool(false);
     m_peerProjectId = obj.value(QStringLiteral("projectId")).toString();
+    m_peerStartTimeMs = obj.value(QStringLiteral("startTimeMs")).toVariant().toLongLong();
     // 角色字段可能缺席（旧版本对端）：缺席时按未知处理，不参与「双双待命」的判断。
     const QJsonValue roleValue = obj.value(QStringLiteral("role"));
     m_peerRoleKnown = roleValue.isString();
@@ -247,14 +249,27 @@ void RedundancyPeer::onPeerHeartbeat(const QByteArray &line)
     // 任期仲裁：对端任期更大 → 本机降级，避免旧主机复活造成双主同时下发指令。
     if (m_peerEpoch > m_epoch) {
         m_epoch = m_peerEpoch; // 采用对端任期：下次接管在此基础上再加一
-        if (m_master)
+        if (m_master) {
             setMaster(false);
+            emit demotedByPeer(m_epoch);
+        }
         return;
     }
-    // 同任期两边都是主机：按优先级与节点标识仲裁，输的一方降为从机。
+    // 同任期两边都是主机：启动早的当主机，晚的降为从机。
     if (m_master && m_peerRoleKnown && m_peerIsMaster && m_peerEpoch == m_epoch) {
-        if (peerWins())
+        if (m_peerStartTimeMs > 0 && m_localStartTimeMs > 0) {
+            // 启动时间可比：启动早的当主机。
+            if (m_peerStartTimeMs < m_localStartTimeMs) {
+                setMaster(false);
+                emit demotedByPeer(m_epoch);
+            }
+            return;
+        }
+        // 拿不到启动时间（旧版本对端）：按优先级与节点标识仲裁，输的一方降为从机。
+        if (peerWins()) {
             setMaster(false);
+            emit demotedByPeer(m_epoch);
+        }
         return;
     }
     // 两边都是从机：连续若干次没等到主机，优先级高的一方接管（避免双双待命）。
@@ -280,6 +295,7 @@ void RedundancyPeer::sendHeartbeat()
     obj.insert(QStringLiteral("clockMs"), static_cast<qint64>(m_localClockMs));
     obj.insert(QStringLiteral("showRunning"), m_localShowRunning);
     obj.insert(QStringLiteral("projectId"), m_localProjectId);
+    obj.insert(QStringLiteral("startTimeMs"), static_cast<qint64>(m_localStartTimeMs));
     const QByteArray line = QJsonDocument(obj).toJson(QJsonDocument::Compact);
     emit heartbeatReady(line);
     if (!m_txSocket || m_peerIp.isEmpty() || m_peerPort == 0)
@@ -347,6 +363,10 @@ ShowApplication::ShowApplication(QObject *parent)
     connect(&m_redundancy, &RedundancyPeer::peerLost, this, &ShowApplication::onRedundancyPeerLost);
     // 升主：继续当前的表演运行。
     connect(&m_redundancy, &RedundancyPeer::promotedToMaster, this, &ShowApplication::onRedundancyPromoted);
+    // 被对端仲裁降级：启动角色一并写成从机。
+    connect(&m_redundancy, &RedundancyPeer::demotedByPeer, this, &ShowApplication::onRedundancyDemotedByPeer);
+    // 本机启动时刻：两边都是主机时用它仲裁（启动早的当主机）。
+    m_redundancy.setLocalStartTimeMs(QDateTime::currentMSecsSinceEpoch());
     // 程序配置：启动即加载；热备开启时自动进入 UDP 监听。
     // 放在信号连接之后：热备一启动就会先发一轮心跳，判定失联的处理器必须已经就位，
     // 否则启动瞬间的失联信号会被丢掉，接管不会发生。
@@ -378,6 +398,16 @@ void ShowApplication::onRedundancyPromoted(int epoch)
 {
     emit logMessage(1, QStringLiteral("已接管为主机（任期 %1），继续当前表演").arg(epoch));
     takeoverShow();
+}
+
+void ShowApplication::onRedundancyDemotedByPeer(int epoch)
+{
+    // 被对端仲裁成从机（对端任期更大，或双主时对端启动更早）：
+    // 启动角色一并写成从机并落盘，下次启动不再和主机抢角色。
+    m_settings.redundancy.mode = QStringLiteral("slave");
+    persistRedundancyState();
+    emit logMessage(1, QStringLiteral("已降为从机并保存到配置文件（任期 %1）").arg(epoch));
+    emit statusChanged();
 }
 
 void ShowApplication::takeoverShow()
@@ -506,6 +536,12 @@ QString ShowApplication::redundancyStatus() const
                                                              : QStringLiteral("从机"));
     }
     status += QStringLiteral(" · 任期 %1").arg(m_redundancy.epoch());
+    // 本机启动时刻：双主仲裁时用它比谁更早，两台机器的状态行可以直接对照。
+    if (m_redundancy.localStartTimeMs() > 0) {
+        status += QStringLiteral(" · 启动 %1")
+                      .arg(QDateTime::fromMSecsSinceEpoch(m_redundancy.localStartTimeMs())
+                               .toString(QStringLiteral("HH:mm:ss")));
+    }
     status += QStringLiteral(" · 监听 %1").arg(m_redundancy.listenEndpoint());
     const QString peer = m_redundancy.peerEndpoint();
     if (!peer.isEmpty())

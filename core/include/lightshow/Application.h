@@ -55,9 +55,11 @@ private:
  * 双机热备基础：心跳、角色选举、主备切换。
  *
  * 协议（UDP + JSON 行）：
- *   - 双方每秒互发心跳：{nodeId, priority, role, epoch, clockMs, showRunning, projectId}
+ *   - 双方每秒互发心跳：{nodeId, priority, role, epoch, clockMs, showRunning,
+ *                         projectId, startTimeMs}
  *   - epoch 是「任期号」：主机每次接管都会 +1。对端看到的任期更大就自动降级，
  *     避免主死机后旧主机复活造成双主同时下发指令。
+ *   - startTimeMs 是本机启动时刻：两边都是主机时，启动早的当主机，晚的降为从机。
  *   - 从机连续 lostThreshold 次收不到主机心跳即判定主机失联，触发接管。
  *
  * 网络分区时两边可能同时下发指令（两台机器没有法定人数机制）；
@@ -77,6 +79,14 @@ public:
     void setLocalShowRunning(bool running) { m_localShowRunning = running; }
     /** 本机项目标识：写进心跳，对端项目不一致时给出提示。 */
     void setLocalProjectId(const QString &projectId) { m_localProjectId = projectId; }
+    /**
+     * 本机启动时刻（毫秒时间戳）：两边都是主机时用它仲裁，启动早的当主机。
+     * 两台机器的系统时间要对齐（NTP），否则比较结果没有意义。
+     */
+    void setLocalStartTimeMs(qint64 ms) { m_localStartTimeMs = ms; }
+    qint64 localStartTimeMs() const { return m_localStartTimeMs; }
+    /** 对端启动时刻：双主冲突时用来决定谁是主机。 */
+    qint64 peerStartTimeMs() const { return m_peerStartTimeMs; }
     /**
      * 按配置设定初始角色：
      *  - 锁定后不参与「按优先级的自动选举」；
@@ -129,6 +139,11 @@ signals:
     void peerLost();
     /** 角色升级：从机接管后成为主机。 */
     void promotedToMaster(int epoch);
+    /**
+     * 被对端仲裁降级（对端任期更大，或双主时对端启动更早）：
+     * 本机已经不是主机，启动角色要一并改成从机并写回配置文件。
+     */
+    void demotedByPeer(int epoch);
 
 private slots:
     void onTimeout();
@@ -153,6 +168,8 @@ private:
     bool m_roleLocked = false;
     bool m_localShowRunning = false;
     QString m_localProjectId;
+    qint64 m_localStartTimeMs = 0;   // 本机启动时刻（双主仲裁用）
+    qint64 m_peerStartTimeMs = 0;    // 对端启动时刻
     bool m_peerShowRunning = false;
     QString m_peerProjectId;
     bool m_peerIsMaster = true;
@@ -269,6 +286,8 @@ private slots:
     void onRedundancyPeerLost();
     /** 接管升主：继续当前的表演运行。 */
     void onRedundancyPromoted(int epoch);
+    /** 被对端仲裁降级：启动角色写成从机并保存到配置文件。 */
+    void onRedundancyDemotedByPeer(int epoch);
 
 private:
     void dispatchEvent(const QString &queueId, const QString &eventId, const EventPayload &payload);
