@@ -76,7 +76,8 @@ Item {
     function optionIndex(field, value) {
         const options = field.options || []
         for (let i = 0; i < options.length; ++i) {
-            if (options[i].value === value)
+            // 取值可能是数字或字符串（协议参数的值都是数字），按文本比较。
+            if (String(options[i].value) === String(value))
                 return i
         }
         return 0

@@ -873,6 +873,8 @@ int EventMethodRegistry::validateParams(const EventMethodSpec &spec, const QVari
         }
         if (type == QStringLiteral("string"))
             continue;
+        if (type == QStringLiteral("readonly"))
+            continue;   // 只读展示位（如 MBAP 头的事务标识/长度），不参与执行
         if (type == QStringLiteral("bool")) {
             if (value.typeId() == QMetaType::Bool)
                 continue;
@@ -885,6 +887,12 @@ int EventMethodRegistry::validateParams(const EventMethodSpec &spec, const QVari
             return GwBadFrame;
         }
 
+        // 留空的数值参数视为未填（如从机地址留空 = 用网关配置的地址）。
+        if (value.typeId() == QMetaType::QString && value.toString().trimmed().isEmpty()) {
+            if (required)
+                return GwBadFrame;
+            continue;
+        }
         bool ok = false;
         const double number = value.toDouble(&ok);
         if (!ok)
@@ -1119,6 +1127,23 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
                 return GwBadFrame;
             request.address = qMax(0, qRound(address));
         }
+        // 协议级从机地址（MBAP 单元标识符）：覆盖网关点表里的默认地址。
+        // 留空表示用网关配置的地址，不覆盖。
+        if (!binding.slaveExpr.isEmpty()) {
+            bool ok = false;
+            const QVariant slaveValue = evaluateNumericExpr(binding.slaveExpr, effective, &ok);
+            const double slave = slaveValue.toDouble(&ok);
+            if (ok)
+                request.slaveId = qBound(0, qRound(slave), 255);
+        }
+        // 协议级功能码：覆盖按点位类型推导的功能码；留空则用推导值。
+        if (!binding.functionCodeExpr.isEmpty()) {
+            bool ok = false;
+            const QVariant fcValue = evaluateNumericExpr(binding.functionCodeExpr, effective, &ok);
+            const double fc = fcValue.toDouble(&ok);
+            if (ok)
+                request.functionCode = qBound(0, qRound(fc), 0xFF);
+        }
         if (binding.action != PointAction::Read) {
             bool ok = false;
             const QVariant evaluated = evaluateNumericExpr(binding.valueExpr, effective, &ok);
@@ -1129,7 +1154,8 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
                 return GwBadFrame;
             request.value = engineering;
             // 块写（FC16）：单寄存器也按写多个寄存器下发，与设备协议一致。
-            if (binding.blockWrite)
+            // 功能码选了「写单个寄存器」(0x06) 时走单值分支（帧格式不同）。
+            if (binding.blockWrite && request.functionCode != 0x06)
                 request.registers.append(static_cast<quint16>(qBound(0.0, engineering, 65535.0)));
         }
         CommandResult command = m_gateway->submit(request);

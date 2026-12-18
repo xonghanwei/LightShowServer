@@ -1433,7 +1433,32 @@ void TestCore::avPlaybackModbusFrame()
     // 字节数字段 = 2 × 寄存器数 = 2^1 = 2（表格里的「寄存器长度 2^N = 01」）。
     QCOMPARE(quint8(frame.at(12)), quint8(2));
     QCOMPARE(be16At(frame, 13), quint16(258));     // 寄存器数据
-    QCOMPARE(frame.size(), 15);                    // 帧头 6 + 地址 1 + 功能码 1 + 地址 2 + 数量 2 + 字节数 1 + 数据 2
+    QCOMPARE(frame.size(), 15);                    // MBAP 7 + PDU 8（功能码 1 + 地址 2 + 数量 2 + 字节数 1 + 数据 2）
+
+    // 从机地址（MBAP 单元标识符）可覆盖：填了就用填的。
+    ls::EventPayload withSlave;
+    withSlave.method = QStringLiteral("writeCommand");
+    withSlave.params.insert(QStringLiteral("address"), 5);
+    withSlave.params.insert(QStringLiteral("slave"), 9);
+    withSlave.params.insert(QStringLiteral("value"), 1);
+    const ls::EventExecutionResult slaveResult =
+        executor.execute(QStringLiteral("av.cmd.play"), withSlave);
+    QCOMPARE(slaveResult.code, int(ls::Ok));
+    QCOMPARE(quint8(slaveResult.commands.first().frame.at(6)), quint8(9));
+
+    // 功能码选「写单个寄存器」(0x06)：帧格式随之改变（功能码 + 地址 + 值）。
+    ls::EventPayload singleRegister;
+    singleRegister.method = QStringLiteral("writeCommand");
+    singleRegister.params.insert(QStringLiteral("address"), 3);
+    singleRegister.params.insert(QStringLiteral("function"), 6);
+    singleRegister.params.insert(QStringLiteral("value"), 258);
+    const ls::EventExecutionResult singleResult =
+        executor.execute(QStringLiteral("av.cmd.play"), singleRegister);
+    QCOMPARE(singleResult.code, int(ls::Ok));
+    const QByteArray &singleFrame = singleResult.commands.first().frame;
+    QCOMPARE(quint8(singleFrame.at(7)), quint8(0x06));
+    QCOMPARE(be16At(singleFrame, 8), quint16(3));
+    QCOMPARE(be16At(singleFrame, 10), quint16(258));
 
     ls::EventPluginManager::instance().clear();
     QVERIFY2(ls::EventPluginManager::instance().loadFile(LS_EVENT_PLUGIN_PATH, &error),

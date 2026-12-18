@@ -1446,19 +1446,28 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
         QVariantMap field;
         field.insert(QStringLiteral("key"), key);
         QString label = eventFieldLabel(key);
+        QString fieldType = key == QStringLiteral("timeMs") ? QStringLiteral("time")
+                                                            : QStringLiteral("text");
+        QVariantList options;
         if (key.startsWith(QStringLiteral("params."))) {
-            // 参数显示名由方法定义给出（插件按协议写，如「起始地址」）。
+            // 参数显示名与取值约束由方法定义给出（插件按协议写）：
+            // choice=枚举选择，int/number=数值输入（按 min/max 校验），readonly=只读。
             const QString paramName = key.mid(7);
-            const QString paramLabel = methodSpec.params.value(paramName).toMap()
-                                          .value(QStringLiteral("label")).toString();
+            const QVariantMap paramDef = methodSpec.params.value(paramName).toMap();
+            const QString paramLabel = paramDef.value(QStringLiteral("label")).toString();
             label = paramLabel.isEmpty() ? eventFieldLabel(paramName) : paramLabel;
+            const QString paramType = paramDef.value(QStringLiteral("type")).toString();
+            if (paramType == QStringLiteral("choice")) {
+                fieldType = QStringLiteral("choice");
+                options = paramDef.value(QStringLiteral("options")).toList();
+            } else if (paramType == QStringLiteral("readonly")) {
+                fieldType = QStringLiteral("readonly");
+            }
         }
         field.insert(QStringLiteral("label"), label);
         // 触发时间按时间轴时刻填写：输入框给出 HH:mm:ss 占位提示。
-        field.insert(QStringLiteral("type"),
-                    key == QStringLiteral("timeMs") ? QStringLiteral("time")
-                                                   : QStringLiteral("text"));
-        field.insert(QStringLiteral("options"), QVariantList());
+        field.insert(QStringLiteral("type"), fieldType);
+        field.insert(QStringLiteral("options"), options);
         fields.append(field);
     }
     // 事件标识：只读，让页面能看清当前编辑的是哪个事件。
@@ -1564,21 +1573,44 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
             payload.delayMs = value.toInt();
             payloadChanged = true;
         } else if (key.startsWith(QStringLiteral("params."))) {
-            // 方法参数（协议级配置）：按方法参数 schema 转成数值再存。
+            // 方法参数（协议级配置）：按方法参数 schema 校验后存。
             const QString paramName = key.mid(7);
             const ls::EventMethodSpec spec = ls::EventMethodRegistry::instance()
                                                  .find(event->typeId(), payload.method);
             const QVariantMap paramDef = spec.params.value(paramName).toMap();
-            QVariant stored = value;
-            if (paramDef.value(QStringLiteral("type")).toString()
-                    == QStringLiteral("int")) {
+            const QString paramType = paramDef.value(QStringLiteral("type")).toString();
+            if (paramType == QStringLiteral("choice")) {
+                // 枚举参数：值必须是选项之一（选项里的值就是写进寄存器的实际值）。
+                bool matched = false;
+                const QVariantList options = paramDef.value(QStringLiteral("options")).toList();
+                for (const QVariant &option : options) {
+                    const QVariantMap item = option.toMap();
+                    if (item.value(QStringLiteral("value")).toString()
+                        == value.toString()) {
+                        payload.params.insert(paramName, item.value(QStringLiteral("value")));
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched)
+                    continue;
+            } else if (paramType == QStringLiteral("int")
+                       || paramType == QStringLiteral("number")) {
                 bool ok = false;
-                const int intValue = value.toString().toInt(&ok);
+                const double number = value.toString().toDouble(&ok);
                 if (!ok)
                     continue;
-                stored = intValue;
+                const double minValue = paramDef.value(QStringLiteral("min")).toDouble();
+                const double maxValue = paramDef.value(QStringLiteral("max")).toDouble();
+                if (number < minValue || number > maxValue)
+                    continue;
+                payload.params.insert(paramName,
+                                     paramType == QStringLiteral("int")
+                                         ? QVariant(qRound(number))
+                                         : QVariant(number));
+            } else {
+                payload.params.insert(paramName, value);
             }
-            payload.params.insert(paramName, stored);
             payloadChanged = true;
         } else {
             uiObject.insert(key, QJsonValue::fromVariant(value));

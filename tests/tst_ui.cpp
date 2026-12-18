@@ -3133,16 +3133,87 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY2(keys.contains(QStringLiteral("params.address")), qPrintable(keys.join(QLatin1Char(','))));
     QVERIFY(keys.contains(QStringLiteral("params.value")));
 
-    // 起始地址默认按 01 起顺序预置（加载文件 → 1），寄存器数据待填。
+    // 触发内容按 Modbus TCP 帧格式列出：MBAP 头 + PDU 各字段位。
+    QVERIFY(keys.contains(QStringLiteral("params.transactionId")));
+    QVERIFY(keys.contains(QStringLiteral("params.protocolId")));
+    QVERIFY(keys.contains(QStringLiteral("params.frameLength")));
+    QVERIFY(keys.contains(QStringLiteral("params.slave")));
+    QVERIFY(keys.contains(QStringLiteral("params.function")));
+    QVERIFY(keys.contains(QStringLiteral("params.address")));
+    QVERIFY(keys.contains(QStringLiteral("params.count")));
+    QVERIFY(keys.contains(QStringLiteral("params.length")));
+
+    // 从机地址默认留空（按设备填写），起始地址默认按 01 起顺序预置（加载文件 → 1）。
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("method")).toString(),
              QStringLiteral("writeCommand"));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.slave")).toString(),
+             QString());
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toInt(), 1);
 
-    // 改寄存器数据后能存回去。
+    // 加载文件的寄存器数据是数值（文件索引）。
+    QVariantMap valueField;
+    for (const QVariant &entry : fields) {
+        const QVariantMap item = entry.toMap();
+        if (item.value(QStringLiteral("key")).toString() == QStringLiteral("params.value"))
+            valueField = item;
+    }
+    QCOMPARE(valueField.value(QStringLiteral("type")).toString(), QStringLiteral("text"));
+
+    // 各卡片的寄存器数据取值约束：开关类是「开 / 关」，音量 0~99，
+    // 变速与列表模式是各自的枚举。
+    const auto valueOptionsOf = [this, &queueId](const QString &typeId) {
+        QVariantMap options;
+        const QString eventId = m_viewModel->addEvent(queueId, typeId, 0)
+                                    ? QString::fromStdString(m_viewModel->queues().last().toMap()
+                                                                .value(QStringLiteral("events")).toList()
+                                                                .last().toMap()
+                                                                .value(QStringLiteral("id")).toString().toStdString())
+                                    : QString();
+        Q_UNUSED(eventId)
+        for (const QVariant &entry : m_viewModel->eventFields(queueId, eventId)) {
+            const QVariantMap item = entry.toMap();
+            if (item.value(QStringLiteral("key")).toString() != QStringLiteral("params.value"))
+                continue;
+            options.insert(QStringLiteral("type"), item.value(QStringLiteral("type")));
+            QStringList labels;
+            for (const QVariant &option : item.value(QStringLiteral("options")).toList())
+                labels.append(option.toMap().value(QStringLiteral("label")).toString());
+            options.insert(QStringLiteral("labels"), labels);
+        }
+        return options;
+    };
+    const QVariantMap switchOptions = valueOptionsOf(QStringLiteral("av.cmd.play"));
+    QCOMPARE(switchOptions.value(QStringLiteral("type")).toString(), QStringLiteral("choice"));
+    QCOMPARE(switchOptions.value(QStringLiteral("labels")).toStringList(),
+             QStringList({ QStringLiteral("开"), QStringLiteral("关") }));
+
+    const QVariantMap speedOptions = valueOptionsOf(QStringLiteral("av.cmd.speed"));
+    QCOMPARE(speedOptions.value(QStringLiteral("labels")).toStringList(),
+             QStringList({ QStringLiteral("0.5 倍"), QStringLiteral("1.0 倍"), QStringLiteral("1.5 倍"),
+                          QStringLiteral("2.0 倍"), QStringLiteral("2.5 倍"), QStringLiteral("3.0 倍") }));
+
+    const QVariantMap listOptions = valueOptionsOf(QStringLiteral("av.cmd.listmode"));
+    QCOMPARE(listOptions.value(QStringLiteral("labels")).toStringList(),
+             QStringList({ QStringLiteral("单曲循环"), QStringLiteral("列表循环"),
+                           QStringLiteral("随机播放"), QStringLiteral("顺序播放") }));
+
+    // 音量是 0~99 的数值。
+    QVERIFY(m_viewModel->addEvent(queueId, QStringLiteral("av.cmd.volume"), 0));
+    const QString volumeEventId = m_viewModel->queues().last().toMap()
+                                      .value(QStringLiteral("events")).toList().last().toMap()
+                                      .value(QStringLiteral("id")).toString();
+    for (const QVariant &entry : m_viewModel->eventFields(queueId, volumeEventId)) {
+        const QVariantMap item = entry.toMap();
+        if (item.value(QStringLiteral("key")).toString() != QStringLiteral("params.value"))
+            continue;
+        QCOMPARE(item.value(QStringLiteral("type")).toString(), QStringLiteral("text"));
+    }
+
+    // 选「关」后存的是寄存器实际值 0。
     QVariantMap changes;
-    changes.insert(QStringLiteral("params.value"), 258);
+    changes.insert(QStringLiteral("params.value"), 0);
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, changes));
-    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.value")).toInt(), 258);
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.value")).toInt(), 0);
 
     // 卸载插件，恢复干净状态（不影响后续用例）。
     ls::EventPluginManager::instance().clear();

@@ -39,6 +39,10 @@ struct PointBinding {
     BindingValueType valueType = BindingValueType::Numeric;
     /** 寄存器地址来自参数（如 "params.address"）：协议级配置可改写 Modbus 起始地址。 */
     QString addressExpr;
+    /** 从机地址来自参数（如 "params.slave"）：覆盖网关点表里的默认从机地址。 */
+    QString slaveExpr;
+    /** 功能码来自参数（如 "params.function"）：覆盖按点位类型推导的功能码。 */
+    QString functionCodeExpr;
     /** 按 FC16（写多个寄存器）下发：即使只写 1 个寄存器也用 0x10，与设备协议一致。 */
     bool blockWrite = false;
 
