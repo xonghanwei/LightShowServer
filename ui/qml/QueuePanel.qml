@@ -68,13 +68,23 @@ Rectangle {
                                           ? root.controller.timeline.showStartMs : 0
     readonly property double showEndMs: root.controller
                                         ? root.controller.timeline.showEndMs : -1
+    // 当前演出时刻（绝对）：与事件轨道同一套坐标，置灰判定才不出错。
+    readonly property double showCurrentAbsoluteMs: root.controller
+                                        ? root.controller.timeline.currentAbsoluteMs : 0
+
+    // 绝对时刻 → 相对演出起点的毫秒码（领域模型用相对码存事件时间）。
+    function absoluteToRelativeMs(absoluteMs) {
+        const start = root.showStartMs >= 0 ? root.showStartMs : 0
+        return Math.max(0, absoluteMs - start)
+    }
     function eventOutsideShow(eventData) {
         if (!eventData)
             return false
         const absolute = typeof eventData.absoluteTimeMs === "number"
                          ? eventData.absoluteTimeMs
                          : eventData.timeMs + root.showStartMs
-        if (absolute < root.showStartMs)
+        const start = root.showStartMs >= 0 ? root.showStartMs : 0
+        if (absolute < start)
             return true
         return root.showEndMs >= 0 && absolute > root.showEndMs
     }
@@ -94,6 +104,25 @@ Rectangle {
     // 左侧信息面板宽度：卡片左边距 8 + 面板 142 = 150，与时间轴刻度区（150px）对齐，
     // 保证队列轨道与时间轴刻度使用同一横向原点。
     readonly property int leftPanelWidth: 142
+    // 队列卡片左右边距：卡片宽度比列表窄这么多。
+    readonly property int cardMargin: 8
+    // 事件轨道可视宽度：列表宽度减去卡片边距与左侧信息面板。
+    // 缺了这个值，轨道内容宽度会算成 NaN，事件位置与滑块比例都会乱。
+    readonly property real eventViewportWidth: Math.max(1,
+        flick.width - root.cardMargin * 2 - root.leftPanelWidth)
+    // 队列自定义轨道宽度：队列数据里没有自定义宽度时用默认值 240px。
+    readonly property real maxQueueTrackWidth: {
+        let max = 240
+        if (!root.controller)
+            return max
+        const queueList = root.controller.queues
+        for (let i = 0; i < queueList.length; ++i) {
+            const width = queueList[i].widthPx
+            if (typeof width === "number" && width > max)
+                max = width
+        }
+        return max
+    }
 
     // 事件容器几何：卡片高度减去轨道头部，再减去事件卡片上边距，得到事件可用高度。
     readonly property real trackHeaderHeight: 22
@@ -116,21 +145,6 @@ Rectangle {
     // 高度按缩放增长，但上限就是事件容器扣除上边距后的可用高度，避免文字与图标被裁切。
     readonly property real eventHeight: Math.min(root.baseEventHeight * root.zoomScale,
                                                  root.maxEventHeight)
-    // 演出当前时刻（相对表演起点）：早于它的事件也灰显。
-    readonly property double showCurrentMs: root.controller
-                                            ? root.controller.timeline.currentMs : 0
-
-    // 卡片整行不横向滚动，只有事件轨道内容横向滚动。
-    readonly property real eventViewportWidth: Math.max(1, flick.width - root.leftPanelWidth - 24)
-    readonly property real maxQueueTrackWidth: {
-        let max = 240
-        if (!root.controller)
-            return max
-        const queueList = root.controller.queues
-        for (let i = 0; i < queueList.length; ++i)
-            max = Math.max(max, queueList[i].widthPx ? queueList[i].widthPx : 240)
-        return max
-    }
     // 轨道内容宽度取时间轴同一缩放下的内容宽度与队列自定义宽度中较大者。
     readonly property real trackContentWidth: Math.max(root.eventViewportWidth,
         root.controller ? root.controller.timeline.contentWidthPx : 0,
@@ -149,13 +163,12 @@ Rectangle {
             root.applyTrackToTimeline()
     }
 
-    // 队列滑块 → 时间轴：按视口比例联动，保持事件相对演出起点的坐标不变。
+    // 队列滑块 → 时间轴：按像素偏移联动（两套坐标都是绝对时刻，偏移量可直接对齐）。
     function applyTrackToTimeline() {
         if (!root.timelineCard || root.linkingTrack)
             return
         root.linkingTrack = true
-        root.timelineCard.scrollViewportToRatio(root.maxTrackScroll > 0
-                                                ? root.trackX / root.maxTrackScroll : 0)
+        root.timelineCard.scrollViewportToOffsetPx(root.trackX)
         root.linkingTrack = false
     }
 
@@ -164,7 +177,7 @@ Rectangle {
         if (!root.timelineCard || root.linkingTrack)
             return
         root.linkingTrack = true
-        root.setTrackX(root.timelineCard.viewportRatio * root.maxTrackScroll, false)
+        root.setTrackX(root.timelineCard.viewportOffsetPx, false)
         root.linkingTrack = false
     }
 
@@ -758,12 +771,13 @@ Rectangle {
                                                         const ppm = root.controller.timeline.pixelsPerMinute
                                                         if (ppm <= 0)
                                                             return
-                                                        // 队列轨道左端即演出起点，换算为相对演出起点的毫秒码。
+                                                        // 轨道与时间轴同一套绝对坐标，拖放位置换算成相对演出起点的毫秒码。
                                                         const maxMs = Math.max(0,
                                                             (root.trackContentWidth - root.eventWidth)
                                                             / ppm * 60000)
-                                                        const ms = Math.min(maxMs,
+                                                        const absoluteMs = Math.min(maxMs,
                                                             Math.max(0, drag.x / ppm * 60000))
+                                                        const ms = root.absoluteToRelativeMs(absoluteMs)
                                                         root.controller.addEvent(queueId,
                                                                                  drag.getDataAsString("eventType"), ms)
                                                     }
@@ -781,7 +795,7 @@ Rectangle {
                                                         // 已触发、时刻已过去、超出表演区间或未使能的事件统一灰显；选中态仍优先显示蓝框。
                                                         readonly property bool dimmed: !eventData.enabled
                                                                                       || eventData.triggered === true
-                                                                                      || eventData.timeMs < root.showCurrentMs
+                                                                                      || eventData.absoluteTimeMs < root.showCurrentAbsoluteMs
                                                                                       || !eventData.triggerable
                                                                                       || root.eventOutsideShow(eventData)
                                                         readonly property real maxX: Math.max(0,
@@ -837,7 +851,7 @@ Rectangle {
                                                             anchors.leftMargin: 4
                                                             anchors.rightMargin: 4
                                                             height: 15
-                                                            text: root.displayEventTime(eventData.timeMs)
+                                                            text: root.displayEventTime(eventData.absoluteTimeMs)
                                                             color: eventItem.dimmed ? "#757575" : eventData.textColor
                                                             font.pixelSize: 11
                                                             font.bold: true
@@ -984,7 +998,8 @@ Rectangle {
                                                                 const boundedX = Math.max(0,
                                                                     Math.min(eventItem.x, eventItem.maxX))
                                                                 eventItem.x = boundedX
-                                                                const ms = boundedX / ppm * 60000
+                                                                const ms = root.absoluteToRelativeMs(
+                                                                    boundedX / ppm * 60000)
                                                                 root.controller.setEventProperties(queueId,
                                                                                                    eventData.id,
                                                                                                    { "timeMs": ms })

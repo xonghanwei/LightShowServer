@@ -359,10 +359,11 @@ QVariantMap UiViewModel::eventToMap(ls::IEvent *event, double pixelsPerMinute) c
     map.insert(QStringLiteral("timeMs"), event->triggerTimeMs());
     map.insert(QStringLiteral("enabled"), event->enabled());
     map.insert(QStringLiteral("triggerable"), event->triggerable());
-    // 事件时间是相对表演起点的码；队列轨道按这个坐标系排布（轨道左端 = 演出起点）。
-    // 轴上的绝对时刻单独给出，供需要 24 小时制定位的地方使用。
-    map.insert(QStringLiteral("absoluteTimeMs"), event->triggerTimeMs() + showStartMs());
-    map.insert(QStringLiteral("xPx"), event->triggerTimeMs() / 60000.0 * pixelsPerMinute);
+    // 事件时间相对表演起点（领域模型保持相对码，触发逻辑依赖它）。
+    // 轨道定位用绝对时刻：队列事件轨道与时间轴同一套坐标，两者才能一一对应。
+    const qint64 absoluteMs = event->triggerTimeMs() + showStartMs();
+    map.insert(QStringLiteral("absoluteTimeMs"), absoluteMs);
+    map.insert(QStringLiteral("xPx"), absoluteMs / 60000.0 * pixelsPerMinute);
     map.insert(QStringLiteral("widthPx"), ui.sizePx.width());
     map.insert(QStringLiteral("heightPx"), ui.sizePx.height());
     map.insert(QStringLiteral("background"), ui.background.name());

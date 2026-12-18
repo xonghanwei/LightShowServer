@@ -59,6 +59,7 @@ private slots:
     void redundancyEpochArbitration();
     void redundancyBothMasterResolvedByStartTime();
     void redundancyDemotionIsPersisted();
+    void showStartShiftsEventTimes();
     void redundancyPeerLostPromotes();
     void redundancyTakeoverContinuesShow();
     void redundancyTakeoverStartsShowAtPeerPosition();
@@ -2323,6 +2324,49 @@ void TestCore::showApplicationStartsListeningFromSettings()
     QVERIFY(app.redundancyStatus().contains(QStringLiteral("39452")));
 
     qunsetenv("LIGHTSHOW_SETTINGS_FILE");
+}
+
+/**
+ * 表演开始时间从「未设置」变成具体时刻：
+ * 之前按 24 小时轴摆放的事件要换算成相对演出起点的码，
+ * 事件在轴上的位置不变，也不会被算到表演区间之外。
+ */
+void TestCore::showStartShiftsEventTimes()
+{
+    ls::ShowApplication app;
+    QVERIFY(app.newProject(QStringLiteral("换算测试")));
+
+    // 先清空表演区间：事件这时按 24 小时轴摆放（时间是绝对时刻）。
+    app.setProjectShowTimes(-1, -1);
+    QCOMPARE(app.project()->meta.showStartMs, qint64(-1));
+
+    auto queue = ls::ShowTypeRegistry::instance().createQueue(QStringLiteral("light"));
+    QVERIFY(queue);
+    queue->setId(QStringLiteral("q-shift"));
+    auto event = ls::ShowTypeRegistry::instance().createEvent(QStringLiteral("light"));
+    QVERIFY(event);
+    event->setId(QStringLiteral("e-shift"));
+    // 未设表演开始时间时，事件按 24 小时轴摆放：这里放在 20:00。
+    event->setTriggerTimeMs(20 * 3600000LL);
+    QCOMPARE(queue->addEvent(event.get()), ls::Ok);
+    event.release(); // 事件的所有权交给队列
+    QVERIFY(app.addQueue(std::move(queue)));
+
+    // 设置表演区间 19:30-22:15。
+    const qint64 showStart = 19 * 3600000LL + 30 * 60000LL;
+    const qint64 showEnd = 22 * 3600000LL + 15 * 60000LL;
+    app.setProjectShowTimes(showStart, showEnd);
+    QCOMPARE(app.project()->meta.showStartMs, showStart);
+
+    // 事件时间换算成相对演出起点：20:00 - 19:30 = 30 分钟。
+    ls::IQueue *runtime = app.findQueueObject(QStringLiteral("q-shift"));
+    QVERIFY(runtime != nullptr);
+    QCOMPARE(runtime->events().size(), 1);
+    QCOMPARE(runtime->events().first()->triggerTimeMs(), 30 * 60000LL);
+
+    // 再改表演开始时间（已经是具体时刻）：事件相对码不变，演出流程不受影响。
+    app.setProjectShowTimes(showStart + 3600000LL, showEnd);
+    QCOMPARE(runtime->events().first()->triggerTimeMs(), 30 * 60000LL);
 }
 
 QTEST_MAIN(TestCore)

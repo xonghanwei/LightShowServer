@@ -108,11 +108,13 @@ void TestViewModel::projectWorkflow()
     QCOMPARE(eventAfterChange.value(QStringLiteral("timeMs")).toDouble(), 8000.0);
     QCOMPARE(eventAfterChange.value(QStringLiteral("absoluteTimeMs")).toDouble(),
              19 * 3600000LL + 30 * 60000LL + 8000.0);
-    // 队列轨道以演出起点为原点，事件位置使用相对码，不叠加表演开始时间。
+    // 队列轨道与时间轴同一套绝对坐标：事件位置按绝对时刻计算，
+    // 这样事件在轨道上的位置与时间轴刻度一一对应。
     const double expectedEventX =
-        8000.0 / 60000.0 * vm.timeline().value(QStringLiteral("pixelsPerMinute")).toDouble();
+        (19 * 3600000LL + 30 * 60000LL + 8000.0) / 60000.0
+        * vm.timeline().value(QStringLiteral("pixelsPerMinute")).toDouble();
     QVERIFY2(qAbs(eventAfterChange.value(QStringLiteral("xPx")).toDouble() - expectedEventX) < 1.0,
-             "事件在队列轨道上的位置应按相对演出起点的码计算");
+             "事件在队列轨道上的位置应按绝对时刻计算");
 
     QVariantMap projectChanges;
     projectChanges.insert(QStringLiteral("timeFormat"), QStringLiteral("12h"));

@@ -1198,10 +1198,42 @@ void ShowApplication::setProjectShowTimes(qint64 startMs, qint64 endMs)
         return;
     if (m_project->meta.showStartMs == startMs && m_project->meta.showEndMs == endMs)
         return;
+    const qint64 oldStartMs = m_project->meta.showStartMs;
     m_project->meta.showStartMs = startMs;
     m_project->meta.showEndMs = endMs;
+    // 表演开始时间从「未设置」变成具体时刻时，之前按 24 小时轴摆放的事件
+    // 要换算成相对演出起点的码：事件在轴上的位置保持不变，
+    // 否则会被算到表演区间之外（灰显，也触发不了）。
+    if (oldStartMs < 0 && startMs >= 0)
+        shiftEventTimesToShowStart(startMs);
     syncShowWindowToQueues();
     emit statusChanged();
+}
+
+void ShowApplication::shiftEventTimesToShowStart(qint64 startMs)
+{
+    if (!m_project || startMs <= 0)
+        return;
+    bool changed = false;
+    // 队列加载后已移入运行时，这里改的是运行时队列里的事件。
+    for (auto &runtime : m_runtimes) {
+        IQueue *queue = runtime ? runtime->queue() : nullptr;
+        if (!queue)
+            continue;
+        const QList<IEvent *> events = queue->events();
+        for (IEvent *event : events) {
+            if (!event)
+                continue;
+            // 原时间是绝对时刻（未设表演开始时间时事件按 24 小时轴摆放）。
+            const qint64 relative = qMax<qint64>(0, event->triggerTimeMs() - startMs);
+            if (relative != event->triggerTimeMs()) {
+                event->setTriggerTimeMs(relative);
+                changed = true;
+            }
+        }
+    }
+    if (changed)
+        emit logMessage(1, QStringLiteral("表演开始时间已设置，事件时间换算为相对演出起点"));
 }
 
 void ShowApplication::setProjectProperties(const QVariantMap &changes)
@@ -1209,6 +1241,8 @@ void ShowApplication::setProjectProperties(const QVariantMap &changes)
     if (!m_project)
         return;
     bool changed = false;
+    // 表演开始时间改动前先记住旧值：事件时间要跟着换算。
+    const qint64 oldShowStartMs = m_project->meta.showStartMs;
     for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
         const QString key = it.key();
         const QString value = it.value().toString();
@@ -1221,6 +1255,11 @@ void ShowApplication::setProjectProperties(const QVariantMap &changes)
         changed = true;
     }
     if (changed) {
+        // 表演开始时间从「未设置」变成具体时刻：之前按 24 小时轴摆放的事件
+        // 换算成相对演出起点的码，位置不变，也不会被算到表演区间之外。
+        const qint64 newShowStartMs = m_project->meta.showStartMs;
+        if (oldShowStartMs < 0 && newShowStartMs >= 0)
+            shiftEventTimesToShowStart(newShowStartMs);
         syncShowWindowToQueues();
         emit statusChanged();
     }

@@ -57,6 +57,7 @@ private slots:
     void redundancyDialogSettings();
     void redundancyCardDoesNotOverwriteConfigOnStartup();
     void redundancyCardShowsRoleAndThreshold();
+    void queueTrackUsesAbsoluteTime();
 
 private:
     QObject *findObject(const QString &objectName) const;
@@ -2054,7 +2055,9 @@ void TestUi::queueEventContainerScrollAndZoom()
     QVERIFY(timeText != nullptr);
     QVERIFY(typeText != nullptr);
     QVERIFY(timeText->isVisible());
-    QCOMPARE(timeText->property("text").toString(), QStringLiteral("00:00:00"));
+    // 事件卡片显示绝对时刻（与时间轴刻度、表演区间一致）：
+    // 该事件相对演出起点 0 秒，项目的表演开始时间是 19:30:00。
+    QCOMPARE(timeText->property("text").toString(), QStringLiteral("19:30:00"));
     QCOMPARE(typeText->property("text").toString(),
              m_viewModel->typeDisplayName(firstType));
     QVERIFY2(typeText->y() < timeText->y(), "类型标签应在触发时间上方");
@@ -2130,10 +2133,17 @@ void TestUi::queueEventContainerScrollAndZoom()
              qPrintable(QStringLiteral("名称截断长度应在 2~6 之间: %1")
                             .arg(shownName)));
     QVERIFY2(longName.startsWith(shownName), "截断名称必须是原名称的前缀");
-    QCOMPARE(timeText->property("text").toString(), QStringLiteral("00:00:00"));
+    // 事件卡片显示绝对时刻：相对演出起点 0 秒 → 表演开始时间 19:30:00。
+    QCOMPARE(timeText->property("text").toString(), QStringLiteral("19:30:00"));
 
-    // 点击事件卡片前先回到轨道起点，保证事件在可视区内。
-    QVERIFY(horizontalBar->setProperty("position", 0.0));
+    // 点击事件卡片前先把轨道滚到事件所在位置，保证事件在可视区内。
+    // 事件按绝对时刻定位（表演开始时间之后），不能再滚回 00:00 起点。
+    {
+        const double maxScroll = queuePanel->property("maxTrackScroll").toDouble();
+        const double eventX = eventItem->x();
+        const double position = maxScroll > 0 ? qBound(0.0, eventX / maxScroll, 1.0) : 0.0;
+        QVERIFY(horizontalBar->setProperty("position", position));
+    }
     QTest::qWait(150);
 
     // 点击事件卡片后切换到其所在队列，选中色使用队列自身颜色。
@@ -2841,6 +2851,107 @@ void TestUi::redundancyCardShowsRoleAndThreshold()
     QVariantMap reset;
     reset.insert(QStringLiteral("enabled"), false);
     QVERIFY(m_viewModel->setRedundancySettings(reset));
+}
+
+/**
+ * 队列事件轨道与时间轴同一套绝对坐标：
+ *  - 轨道内容宽度不能算成 NaN（少一个尺寸属性，位置与滑块比例就全乱）；
+ *  - 事件位置按绝对时刻，表演区间内的事件不置灰；
+ *  - 队列底部滑块与时间轴视口对齐到同一像素偏移。
+ */
+void TestUi::queueTrackUsesAbsoluteTime()
+{
+    // 前面的用例关过项目，这里新建一个专用项目。
+    QVERIFY(m_viewModel->newProject(QStringLiteral("绝对坐标测试")));
+
+    // 表演区间 19:30-22:15。
+    QVariantMap props;
+    props.insert(QStringLiteral("showStartTime"), QStringLiteral("19:30:00"));
+    props.insert(QStringLiteral("showEndTime"), QStringLiteral("22:15:00"));
+    // 值没变时 setProjectProperties 返回 false，这里只关心表演区间已生效。
+    m_viewModel->setProjectProperties(props);
+    QTest::qWait(200);
+    QCOMPARE(m_viewModel->showStartMs(), 19 * 3600000LL + 30 * 60000LL);
+
+    // 新建队列放事件：前面的用例可能已经关过项目，队列列表是空的。
+    QVERIFY(m_viewModel->addQueue(QStringLiteral("light")));
+    const QString queueId = m_viewModel->queues().last().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QString typeId;
+    const QVariantList palette = m_viewModel->palette();
+    for (const QVariant &entry : palette) {
+        const QString tid = entry.toMap().value(QStringLiteral("typeId")).toString();
+        if (!tid.isEmpty() && m_viewModel->canAddEvent(queueId, tid)) {
+            typeId = tid;
+            break;
+        }
+    }
+    QVERIFY(!typeId.isEmpty());
+    // 事件时间相对演出起点 1 小时 → 绝对时刻 20:30，在表演区间内。
+    QVERIFY(m_viewModel->addEvent(queueId, typeId, 3600000));
+    QTest::qWait(400);
+
+    QObject *panel = findObject(QStringLiteral("queuePanel"));
+    QVERIFY(panel != nullptr);
+    const double trackContentWidth = panel->property("trackContentWidth").toDouble();
+    QVERIFY2(!qIsNaN(trackContentWidth) && trackContentWidth > 0,
+             "队列事件轨道内容宽度无效（轨道宽度算成了 NaN）");
+    const double maxTrackScroll = panel->property("maxTrackScroll").toDouble();
+    QVERIFY2(!qIsNaN(maxTrackScroll) && maxTrackScroll >= 0,
+             "队列事件轨道滚动范围无效");
+
+    // 找到刚加的那个事件。
+    QVariantMap event;
+    for (const QVariant &entry : m_viewModel->queues()) {
+        const QVariantMap queue = entry.toMap();
+        if (queue.value(QStringLiteral("id")).toString() != queueId)
+            continue;
+        const QVariantList events = queue.value(QStringLiteral("events")).toList();
+        for (const QVariant &item : events) {
+            const QVariantMap map = item.toMap();
+            if (map.value(QStringLiteral("timeMs")).toDouble() == 3600000.0)
+                event = map;
+        }
+    }
+    QVERIFY(!event.isEmpty());
+    const QString eventId = event.value(QStringLiteral("id")).toString();
+    // 事件位置按绝对时刻：20:30 对应的像素位置。
+    const double ppm = m_viewModel->timeline().value(QStringLiteral("pixelsPerMinute")).toDouble();
+    const double expectedX = (19 * 3600000LL + 30 * 60000LL + 3600000LL) / 60000.0 * ppm;
+    QVERIFY2(qAbs(event.value(QStringLiteral("xPx")).toDouble() - expectedX) < 1.0,
+             "事件在队列轨道上的位置应按绝对时刻计算");
+
+    // 表演区间内的事件不置灰，卡片上显示绝对时刻。
+    QObject *queuesRepeater = findObject(QStringLiteral("queuesRepeater"));
+    QVERIFY(queuesRepeater != nullptr);
+    // 事件卡片在队列卡片内部的事件委托里：先取队列卡片，再取事件委托。
+    QQuickItem *queueCard = delegateByName(queuesRepeater, QStringLiteral("queueCard-") + queueId);
+    QVERIFY(queueCard != nullptr);
+    QObject *eventsRepeater = queueCard->findChild<QObject *>(
+        QStringLiteral("eventsRepeater-") + queueId);
+    QVERIFY(eventsRepeater != nullptr);
+    QQuickItem *eventItem = delegateByName(eventsRepeater, QStringLiteral("eventItem-") + eventId);
+    QVERIFY(eventItem != nullptr);
+    QVERIFY2(QQmlProperty::read(eventItem, QStringLiteral("color")).value<QColor>().name()
+                 != QColor(QStringLiteral("#E0E0E0")).name(),
+             "表演区间内的事件不应置灰");
+    QQuickItem *timeText = qobject_cast<QQuickItem *>(eventItem->findChild<QObject *>(
+        QStringLiteral("eventTimeText-") + eventId));
+    QVERIFY(timeText != nullptr);
+    QCOMPARE(timeText->property("text").toString(), QStringLiteral("20:30:00"));
+
+    // 队列底部滑块与时间轴视口：同一像素偏移。
+    QObject *horizontalBar = findObject(QStringLiteral("queueHorizontalScrollBar"));
+    QObject *timeline = findObject(QStringLiteral("timelineCard"));
+    QVERIFY(horizontalBar != nullptr);
+    QVERIFY(timeline != nullptr);
+    QVERIFY(horizontalBar->setProperty("position", 0.5));
+    QTest::qWait(250);
+    const double trackX = panel->property("trackX").toDouble();
+    const double offset = timeline->property("viewportOffsetPx").toDouble();
+    QVERIFY2(qAbs(trackX - offset) < 2.0,
+             qPrintable(QStringLiteral("队列滑块与时间轴视口未对齐: %1 / %2")
+                            .arg(trackX).arg(offset)));
 }
 
 int main(int argc, char *argv[])

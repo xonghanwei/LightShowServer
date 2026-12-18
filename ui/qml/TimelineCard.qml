@@ -37,6 +37,8 @@ Rectangle {
     }
     // 轴上的绝对时刻：演出时钟 + 表演开始时间。
     property double absoluteTimeMs: root.currentTimeMs + root.showStartMs
+    // 上次对齐到的表演开始时间：变了才重新对齐视口。
+    property double lastAlignedShowStartMs: -1
 
     // 时间输入接口：外部既可以直接写属性，也可以调用该函数写入。
     function setCurrentTime(ms: double) {
@@ -100,6 +102,15 @@ Rectangle {
         flick.contentX = root.minContentX
                          + clamped * (root.maxContentX - root.minContentX)
     }
+    // 视口左缘相对内容起点（00:00）的像素偏移：
+    // 与队列事件轨道同一套像素坐标，两个滑块才能一一对应。
+    readonly property real viewportOffsetPx: flick.contentX - root.minContentX
+    // 按像素偏移滚动时间轴（队列底部滑块联动时调用）。
+    function scrollViewportToOffsetPx(px) {
+        flick.contentX = Math.max(root.minContentX,
+                                  Math.min(root.maxContentX,
+                                           root.minContentX + px))
+    }
 
     // 把视口滚动到指定时刻（拖动位置滑块或刻度下方滑动条时调用）。
     function scrollViewportTo(ms) {
@@ -122,6 +133,19 @@ Rectangle {
         const x = (root.absoluteTimeMs - root.contentStartMs) / 60000.0 * ppm
         flick.contentX = Math.max(minContentX, Math.min(maxContentX,
                                                        x - flick.width * 0.5))
+    }
+
+    // 开演前对齐：项目设了表演开始时间就把视口滚过去，
+    // 队列事件轨道与时间轴同一套绝对坐标，随视口一起到位。
+    // 只在表演开始时间变化时滚一次，不打断用户手动滚动。
+    function alignToShowStart() {
+        if (!root.controller)
+            return
+        const start = root.showStartMs
+        if (start < 0 || start === root.lastAlignedShowStartMs)
+            return
+        root.lastAlignedShowStartMs = start
+        root.scrollToCurrent()
     }
 
     // 缩放步进：左右三角按钮每次调整 0.1 倍。
@@ -160,7 +184,11 @@ Rectangle {
     // 时间轴状态变化时同步位置滑块，保证拖动定位等操作即时生效。
     Connections {
         target: root.controller
-        function onTimelineChanged() { positionSlider.syncViewport() }
+        function onTimelineChanged() {
+            positionSlider.syncViewport()
+            // 项目设了表演开始时间就把视口对齐过去（队列事件轨道随之一起到位）。
+            root.alignToShowStart()
+        }
     }
 
     // 1. 顶部标签工具栏

@@ -310,6 +310,8 @@ private:
     void takeoverShow();
     /** 把当前任期号写回程序配置文件（启动角色不在这里改）。 */
     void persistRedundancyState();
+    /** 表演开始时间从「未设置」变成具体时刻：事件时间由绝对时刻换算为相对演出起点。 */
+    void shiftEventTimesToShowStart(qint64 startMs);
     /** 心跳里带本地状态：演出是否在跑、项目标识。 */
     void updateRedundancyLocalState();
 
