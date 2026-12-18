@@ -111,6 +111,8 @@ public:
     Q_INVOKABLE double wallClockMs() const;
     /** 系统当前时刻的文本，按项目时间制（12h / 24h）格式化。 */
     Q_INVOKABLE QString formatWallClock() const;
+    /** 解析时间文本（HH:mm:ss / 12 小时制）：返回当天 0 点起的毫秒，解析不了返回 -1。 */
+    Q_INVOKABLE qint64 parseTimeText(const QString &text) const;
 
     /** 项目属性页：字段清单（按当前项目的属性 schema 生成）。
      *  用属性而非方法暴露：schema 增加字段时，卡片属性行与属性页都能自动重建。 */

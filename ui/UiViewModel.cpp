@@ -29,7 +29,7 @@ QString eventFieldLabel(const QString &key)
     static const QHash<QString, QString> labels = {
         { QStringLiteral("name"), QStringLiteral("名称") },
         { QStringLiteral("color"), QStringLiteral("颜色") },
-        { QStringLiteral("timeMs"), QStringLiteral("触发时间(毫秒)") },
+        { QStringLiteral("timeMs"), QStringLiteral("触发时间") },
         { QStringLiteral("targetPoint"), QStringLiteral("目标点位") },
         { QStringLiteral("action"), QStringLiteral("动作") },
         { QStringLiteral("value"), QStringLiteral("数值") },
@@ -1129,6 +1129,25 @@ QString UiViewModel::formatTime(double ms) const
     return time.toString(QStringLiteral("HH:mm:ss.zzz"));
 }
 
+qint64 UiViewModel::parseTimeText(const QString &text) const
+{
+    // 解析时间文本（HH:mm:ss 或 12 小时制）：返回当天 0 点起的毫秒，解析不了返回 -1。
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return 0;
+    static const QStringList formats = {
+        QStringLiteral("HH:mm:ss"), QStringLiteral("HH:mm:ss.zzz"),
+        QStringLiteral("h:mm:ss AP"), QStringLiteral("hh:mm:ss AP"),
+        QStringLiteral("HH:mm"), QStringLiteral("h:mm AP")
+    };
+    for (const QString &format : formats) {
+        const QTime time = QTime::fromString(trimmed, format);
+        if (time.isValid())
+            return time.msecsSinceStartOfDay();
+    }
+    return -1;
+}
+
 double UiViewModel::wallClockMs() const
 {
     // 系统当前时刻（当日 0 点起的毫秒数）：与演出时钟无关，界面上的当前时间始终按它刷新。
@@ -1387,7 +1406,10 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
         QVariantMap field;
         field.insert(QStringLiteral("key"), key);
         field.insert(QStringLiteral("label"), eventFieldLabel(key));
-        field.insert(QStringLiteral("type"), QStringLiteral("text"));
+        // 触发时间按时间轴时刻填写：输入框给出 HH:mm:ss 占位提示。
+        field.insert(QStringLiteral("type"),
+                    key == QStringLiteral("timeMs") ? QStringLiteral("time")
+                                                   : QStringLiteral("text"));
         field.insert(QStringLiteral("options"), QVariantList());
         fields.append(field);
     }

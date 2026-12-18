@@ -23,6 +23,25 @@ Window {
     // 使能与可触发是两个开关，独立于属性字段，单独保存。
     property bool enabledValue: true
     property bool triggerableValue: true
+    /** 表演开始时间（绝对时刻）：触发时间在时间轴上的位置。 */
+    property double showStartMs: root.controller ? root.controller.showStartMs : 0
+
+    // 触发时间用时间轴上的时刻显示（与事件卡片一致）：内部存的是相对演出起点的毫秒码。
+    function absoluteTimeText(relativeMs) {
+        if (!root.controller)
+            return ""
+        return root.controller.formatTime(relativeMs + root.showStartMs).replace(/\.\d{3}/, "")
+    }
+
+    // 时间轴时刻换算回相对演出起点的毫秒码；解析不了返回 -1（保持原值不改）。
+    function relativeMsFromTimeText(text) {
+        if (!root.controller)
+            return -1
+        const absolute = root.controller.parseTimeText(text)
+        if (absolute < 0)
+            return -1
+        return Math.max(0, absolute - root.showStartMs)
+    }
 
     // 字段清单与取值都来自共享的字段组件，这里只做只读别名。
     property var fields: propertyFields.fields
@@ -71,7 +90,14 @@ Window {
             const key = fieldList[i].key
             const value = root.controller
                 ? root.controller.eventProperty(qid, eid, key) : ""
-            values[key] = value === undefined || value === null ? "" : String(value)
+            if (value === undefined || value === null) {
+                values[key] = ""
+                continue
+            }
+            // 触发时间显示时间轴上的时刻（与事件卡片上的显示一致）。
+            values[key] = key === "timeMs"
+                ? root.absoluteTimeText(Number(value))
+                : String(value)
         }
         root.enabledValue = root.controller
             ? root.controller.eventProperty(qid, eid, "enabled") === true : true
@@ -90,6 +116,10 @@ Window {
         const values = Object.assign({}, root.fieldValues)
         values["enabled"] = root.enabledValue
         values["triggerable"] = root.triggerableValue
+        // 触发时间：时间轴时刻 → 相对演出起点的毫秒码（解析不了就保持原值）。
+        const relative = root.relativeMsFromTimeText(String(values["timeMs"]))
+        if (relative >= 0)
+            values["timeMs"] = relative
         root.controller.setEventProperties(root.queueId, root.eventId, values)
         root.close()
     }

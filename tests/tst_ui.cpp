@@ -284,8 +284,35 @@ void TestUi::queueAndEventInteractions()
     }
     QVERIFY(nameField != nullptr);
     QVERIFY(nameField->setProperty("text", QStringLiteral("UI 改名")));
+
+    // 触发时间用时间轴上的时刻显示（与事件卡片一致），不是原始毫秒码。
+    QObject *timeField = nullptr;
+    for (int i = 0; i < fieldsRepeater->property("count").toInt(); ++i) {
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(fieldsRepeater, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
+                                  Q_ARG(int, i));
+        if (!row)
+            continue;
+        timeField = row->findChild<QObject *>(QStringLiteral("eventField-timeMs"));
+        if (timeField)
+            break;
+    }
+    QVERIFY(timeField != nullptr);
+    const qint64 relativeMs = m_viewModel->eventProperty(queueId, eventId,
+                                                          QStringLiteral("timeMs")).toLongLong();
+    QString expectedTime = m_viewModel->formatTime(relativeMs + m_viewModel->showStartMs());
+    expectedTime = expectedTime.section('.', 0, 0);
+    QCOMPARE(timeField->property("text").toString(), expectedTime);
+
+    // 按时间轴时刻改触发时间：确定后换算回相对演出起点的毫秒码。
+    const QString newTime = QStringLiteral("20:00:00");
+    QVERIFY(timeField->setProperty("text", newTime));
     QVERIFY(QMetaObject::invokeMethod(propertiesDialog, "accept", Qt::DirectConnection));
     QTest::qWait(100);
+    const qint64 expectedRelative = qMax<qint64>(0,
+        m_viewModel->parseTimeText(newTime) - m_viewModel->showStartMs());
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
+             expectedRelative);
     const QVariantList edited = m_viewModel->queues().first().toMap()
                                     .value(QStringLiteral("events")).toList();
     QCOMPARE(edited.first().toMap().value(QStringLiteral("id")).toString(), eventId);
