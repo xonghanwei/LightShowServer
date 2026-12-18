@@ -16,8 +16,8 @@ Rectangle {
     property string errorText: ""
 
     // 卡片高度由内容决定：列布局算出表单的实际高度。
-    // 底部多留 18px：数值框的上下箭头比行高略高，留少了会被卡片外框切掉。
-    implicitHeight: column.implicitHeight + 18
+    // 底部多留 48px：数值框的上下箭头比文字框高，行高按小的算会被外框切掉。
+    implicitHeight: column.implicitHeight + 48
     Layout.preferredHeight: implicitHeight
     Layout.minimumHeight: implicitHeight
     radius: 4
@@ -329,7 +329,8 @@ Rectangle {
                     from: 1
                     to: 99
                     editable: true
-                    implicitHeight: 18
+                    // 26px：Basic 样式的上下箭头需要这个高度，18px 会把箭头底部裁掉。
+                    implicitHeight: 26
                     // 数值直接显示原值：不要千分位逗号（19,010 看着像别的数）。
                     textFromValue: function(value, locale) { return String(value) }
                     // 用 onValueModified：只有用户真的改了数值才提交，
@@ -400,7 +401,8 @@ Rectangle {
                     from: 1
                     to: 65535
                     editable: true
-                    implicitHeight: 18
+                    // 26px：Basic 样式的上下箭头需要这个高度，18px 会把箭头底部裁掉。
+                    implicitHeight: 26
                     textFromValue: function(value, locale) { return String(value) }
                     onValueModified: {
                         root.listenPortValue = value
@@ -467,7 +469,8 @@ Rectangle {
                     from: 1
                     to: 65535
                     editable: true
-                    implicitHeight: 18
+                    // 26px：Basic 样式的上下箭头需要这个高度，18px 会把箭头底部裁掉。
+                    implicitHeight: 26
                     textFromValue: function(value, locale) { return String(value) }
                     onValueModified: {
                         root.peerPortValue = value
@@ -499,7 +502,8 @@ Rectangle {
                     from: 1
                     to: 600
                     editable: true
-                    implicitHeight: 18
+                    // 26px：Basic 样式的上下箭头需要这个高度，18px 会把箭头底部裁掉。
+                    implicitHeight: 26
                     textFromValue: function(value, locale) { return String(value) }
                     ToolTip.visible: hovered
                     ToolTip.delay: 400
