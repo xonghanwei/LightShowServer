@@ -48,10 +48,14 @@ Item {
         root.values = map || ({})
     }
 
+    /** 字段被编辑：通知上层（协议/方法变了要重画输入项）。 */
+    signal fieldEdited(string key, var value)
+
     function setValue(key, value) {
         const next = Object.assign({}, root.values)
         next[key] = value
         root.values = next
+        root.fieldEdited(key, value)
     }
 
     // 字段的初始取值：用户在输入框里改动后不再回写，避免文本与取值互相触发。

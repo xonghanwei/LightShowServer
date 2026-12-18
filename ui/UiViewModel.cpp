@@ -1478,6 +1478,21 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
                                                             : QStringLiteral("text");
         QVariantList options;
         QString placeholder;
+        if (key == QStringLiteral("method")) {
+            // 方法（协议）用下拉选：列出该事件类型实际可用的方法（不含预留槽）。
+            // 选中后属性页按新协议的字段重画输入项。
+            fieldType = QStringLiteral("choice");
+            const ls::EventMethodRegistry &registry = ls::EventMethodRegistry::instance();
+            for (const QString &method : registry.methods(typeId)) {
+                const int slot = registry.slotOf(typeId, method);
+                if (registry.isReservedSlot(typeId, slot))
+                    continue;
+                const ls::EventMethodSpec spec = registry.find(typeId, method);
+                options.append(QVariantMap {
+                    { QStringLiteral("value"), method },
+                    { QStringLiteral("label"), spec.displayName.isEmpty() ? method : spec.displayName } });
+            }
+        }
         if (key.startsWith(QStringLiteral("params."))) {
             // 参数显示名与取值约束由方法定义给出（插件按协议写）：
             // choice=枚举选择，int/number=数值输入（按 min/max 校验），readonly=只读。

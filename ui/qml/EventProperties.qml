@@ -129,12 +129,18 @@ Window {
         root.queueId = qid
         root.eventId = eid
         root.typeId = tid
-        const fieldList = root.controller ? root.controller.eventFields(qid, eid) : []
+        root.reloadFields()
+        root.showWindow()
+    }
+
+    /** 按当前协议重新生成输入项：字段清单与取值都重新读一遍。 */
+    function reloadFields() {
+        const fieldList = root.controller ? root.controller.eventFields(root.queueId, root.eventId) : []
         const values = ({})
         for (let i = 0; i < fieldList.length; ++i) {
             const key = fieldList[i].key
             const value = root.controller
-                ? root.controller.eventProperty(qid, eid, key) : ""
+                ? root.controller.eventProperty(root.queueId, root.eventId, key) : ""
             if (value === undefined || value === null) {
                 values[key] = ""
                 continue
@@ -145,16 +151,26 @@ Window {
                 : String(value)
         }
         root.enabledValue = root.controller
-            ? root.controller.eventProperty(qid, eid, "enabled") === true : true
+            ? root.controller.eventProperty(root.queueId, root.eventId, "enabled") === true : true
         root.triggerableValue = root.controller
-            ? root.controller.eventProperty(qid, eid, "triggerable") === true : true
+            ? root.controller.eventProperty(root.queueId, root.eventId, "triggerable") === true : true
         root.allFields = fieldList
         // 先给取值再给字段：字段重建时输入框才能拿到初值。
         propertyFields.setValues(values)
         propertyFields.setFields(root.otherFields(fieldList))
         // 触发时间走专用行：输入时刻，右边显示毫秒码。
         root.updateTimeText(String(values["timeMs"]))
-        root.showWindow()
+    }
+
+    /**
+     * 协议（方法）变了：立刻写回并按新协议的字段重画输入项。
+     * 不重画的话，页面还停在旧协议的输入项上，改了协议等于没改。
+     */
+    function onFieldEdited(key, value) {
+        if (key !== "method" || !root.controller || !root.editable)
+            return
+        root.controller.setEventProperties(root.queueId, root.eventId, ({ "method": value }))
+        root.reloadFields()
     }
 
     // 确定：写回事件属性，队列面板里的事件卡片立刻刷新。
@@ -302,6 +318,7 @@ Window {
             Layout.fillHeight: true
             controller: root.controller
             editable: root.editable
+            onFieldEdited: function (key, value) { root.onFieldEdited(key, value) }
         }
 
         Rectangle {

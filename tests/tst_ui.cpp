@@ -3256,6 +3256,61 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.data")).toString()
             .isEmpty());
 
+    // 属性页：方法（协议）是下拉，且切换协议后输入项要跟着换。
+    {
+        // 方法字段的类型与选项（数据层）。
+        bool methodIsChoice = false;
+        QStringList methodOptions;
+        for (const QVariant &entry : m_viewModel->eventFields(queueId, eventId)) {
+            const QVariantMap item = entry.toMap();
+            if (item.value(QStringLiteral("key")).toString() != QStringLiteral("method"))
+                continue;
+            methodIsChoice = item.value(QStringLiteral("type")).toString() == QStringLiteral("choice");
+            for (const QVariant &option : item.value(QStringLiteral("options")).toList())
+                methodOptions.append(option.toMap().value(QStringLiteral("value")).toString());
+        }
+        QVERIFY(methodIsChoice);
+        QVERIFY(methodOptions.contains(QStringLiteral("writeMultipleRegisters")));
+        QVERIFY(methodOptions.contains(QStringLiteral("artnetDmx")));
+        QVERIFY(methodOptions.contains(QStringLiteral("rawHex")));
+
+        // 打开事件属性页（与点事件卡片齿轮同一条路径：showFor）。
+        auto *props = qobject_cast<QQuickWindow *>(findObject(QStringLiteral("eventPropertiesWindow")));
+        QVERIFY(props != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(props, "showFor",
+                                           Q_ARG(QVariant, queueId),
+                                           Q_ARG(QVariant, eventId),
+                                           Q_ARG(QVariant, QStringLiteral("av.cmd.loadfile"))));
+        QTest::qWait(300);
+        QVERIFY(props->property("visible").toBool());
+        // 属性页上的字段清单：方法渲染成下拉。
+        auto *fieldsItem = props->findChild<QObject *>(QStringLiteral("eventPropertyFields"));
+        QVERIFY(fieldsItem != nullptr);
+        const auto hasField = [&fieldsItem](const QString &key, const QString &type) {
+            const QVariantList list = fieldsItem->property("fields").toList();
+            for (const QVariant &entry : list) {
+                const QVariantMap item = entry.toMap();
+                if (item.value(QStringLiteral("key")).toString() == key
+                    && item.value(QStringLiteral("type")).toString() == type)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(hasField(QStringLiteral("method"), QStringLiteral("choice")));
+
+        // 真实路径：属性页里改「方法」→ 立刻写回并按新协议重画输入项。
+        QVariant methodKey = QStringLiteral("method");
+        QVariant methodValue = QStringLiteral("rawHex");
+        QVERIFY(QMetaObject::invokeMethod(props, "onFieldEdited",
+                                           Q_ARG(QVariant, methodKey),
+                                           Q_ARG(QVariant, methodValue)));
+        QTest::qWait(400);
+        QVERIFY2(hasField(QStringLiteral("params.payload"), QStringLiteral("text")),
+                 "切换协议后输入项没有重画");
+        QVERIFY(hasField(QStringLiteral("params.byteCount"), QStringLiteral("text")));
+        props->hide();
+    }
+
     // 卸载插件，恢复干净状态（不影响后续用例）。
     ls::EventPluginManager::instance().clear();
 }
