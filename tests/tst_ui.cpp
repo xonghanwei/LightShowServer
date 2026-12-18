@@ -3116,8 +3116,8 @@ void TestUi::avPlaybackEventProperties()
     const QString queueId = m_viewModel->queues().last().toMap()
                                 .value(QStringLiteral("id")).toString();
     QVERIFY(!queueId.isEmpty());
-    QVERIFY(m_viewModel->canAddEvent(queueId, QStringLiteral("av.g01.loadfile")));
-    QVERIFY(m_viewModel->addEvent(queueId, QStringLiteral("av.g01.loadfile"), 0));
+    QVERIFY(m_viewModel->canAddEvent(queueId, QStringLiteral("av.cmd.loadfile")));
+    QVERIFY(m_viewModel->addEvent(queueId, QStringLiteral("av.cmd.loadfile"), 0));
     const QString eventId = m_viewModel->queues().last().toMap()
                                 .value(QStringLiteral("events")).toList().first().toMap()
                                 .value(QStringLiteral("id")).toString();
@@ -3133,7 +3133,7 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY2(keys.contains(QStringLiteral("params.address")), qPrintable(keys.join(QLatin1Char(','))));
     QVERIFY(keys.contains(QStringLiteral("params.value")));
 
-    // 起始地址默认按 guid 预置（av.g01 → 1），寄存器数据待填。
+    // 起始地址默认按 01 起顺序预置（加载文件 → 1），寄存器数据待填。
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("method")).toString(),
              QStringLiteral("writeCommand"));
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toInt(), 1);

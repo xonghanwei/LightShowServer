@@ -1351,15 +1351,20 @@ void TestCore::avPlaybackEventCards()
     QCOMPARE(typeIds.size(), expectedNames.size());
 
     auto &registry = ls::ShowTypeRegistry::instance();
+    QSet<QString> cardIds;
     for (int i = 0; i < expectedNames.size(); ++i) {
         const QString typeId = typeIds.at(i);
         const ls::ShowTypeDescriptor descriptor = registry.descriptor(typeId);
         QVERIFY2(descriptor.valid(), qPrintable(typeId));
         QCOMPARE(descriptor.name, expectedNames.at(i));
         QCOMPARE(descriptor.category, QStringLiteral("音视频"));
-        // guid 编在类型 id 里，与指令表一一对应（g01 ~ g16）。
-        QVERIFY2(typeId.contains(QStringLiteral("g%1").arg(i + 1, 2, 10, QChar('0'))),
-                 qPrintable(typeId));
+        // 卡片 id 是标准全局唯一 ID（UUID）：不重复、不是序号。
+        const QString cardId = descriptor.eventUi.id;
+        QVERIFY2(!QUuid::fromString(cardId).isNull(), qPrintable(cardId));
+        QVERIFY2(!cardIds.contains(cardId), qPrintable(cardId));
+        cardIds.insert(cardId);
+        // 起始地址从 01 起顺序分配（与卡片 id 无关）。
+        QCOMPARE(descriptor.defaultPayload.params.value(QStringLiteral("address")).toInt(), i + 1);
     }
 
     // 卡片可放进内置的「音视频播放」队列。
@@ -1394,7 +1399,7 @@ void TestCore::avPlaybackModbusFrame()
 
     // 宿主的方法表里应有该卡片的方法（插件提供，由宿主注册）。
     const ls::EventMethodSpec spec =
-        ls::EventMethodRegistry::instance().find(QStringLiteral("av.g03.play"),
+        ls::EventMethodRegistry::instance().find(QStringLiteral("av.cmd.play"),
                                                  QStringLiteral("writeCommand"));
     QVERIFY(spec.isValid());
     QCOMPARE(spec.slot, 1);
@@ -1404,7 +1409,7 @@ void TestCore::avPlaybackModbusFrame()
     // 网关点表：音视频命令寄存器（起始地址 = guid）。
     QVector<ls::ControlPointSpec> points;
     for (int guid = 1; guid <= 16; ++guid) {
-        points << aoPoint(QStringLiteral("av.cmd.g%1").arg(guid, 2, 10, QChar('0')), guid);
+        points << aoPoint(QStringLiteral("av.cmd.a%1").arg(guid, 2, 10, QChar('0')), guid);
     }
     ls::ModbusGateway gateway;
     gateway.applySpec(gatewayWithPoints(points));
@@ -1416,7 +1421,7 @@ void TestCore::avPlaybackModbusFrame()
     payload.params.insert(QStringLiteral("address"), 3);
     payload.params.insert(QStringLiteral("value"), 258);
     const ls::EventExecutionResult result =
-        executor.execute(QStringLiteral("av.g03.play"), payload);
+        executor.execute(QStringLiteral("av.cmd.play"), payload);
     QCOMPARE(result.code, int(ls::Ok));
     QCOMPARE(result.commands.size(), qsizetype(1));
 

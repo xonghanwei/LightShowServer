@@ -16,6 +16,7 @@
 #include <QSettings>
 #include <QTextStream>
 #include <QTime>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -359,9 +360,12 @@ void UiViewModel::refreshPalette()
             continue;
         QVariantMap item;
         item.insert(QStringLiteral("typeId"), typeId);
-        // 卡片 id：插件按 guid 配置的规范 id（av.g01.loadfile 这类），
+        // 卡片 id：插件按标准全局唯一 ID（UUID）配置的规范 id，
         // 外部按这个 id 引用卡片不会与实例 id 混淆。
         item.insert(QStringLiteral("cardId"), cardIdOf(typeId));
+        // 排序键：插件卡片用协议地址（01 起顺序），其余按类型 id。
+        item.insert(QStringLiteral("sortKey"),
+                    descriptor.defaultPayload.params.value(QStringLiteral("address")).toString());
         item.insert(QStringLiteral("name"), descriptor.name);
         item.insert(QStringLiteral("color"), descriptor.color.name());
         item.insert(QStringLiteral("pluginId"), descriptor.pluginId);
@@ -372,17 +376,22 @@ void UiViewModel::refreshPalette()
                     QJsonArray::fromStringList(descriptor.allowedEventTypes.values()).toVariantList());
         palette.append(item);
     }
-    // 卡片按分类与类型 id 排序：界面顺序稳定（不随哈希顺序漂移），
-    // 插件卡片按 guid 先后排列。
-    std::sort(palette.begin(), palette.end(), [](const QVariant &left, const QVariant &right) {
+    // 卡片按分类与协议地址排序：界面顺序稳定（不随哈希顺序漂移），
+    // 插件卡片按起始地址先后排列（如 01、02…）。
+    const auto sortKeyOf = [](const QVariantMap &item) {
+        const QString address = item.value(QStringLiteral("sortKey")).toString();
+        return address.isEmpty()
+                   ? item.value(QStringLiteral("typeId")).toString().rightJustified(8, QChar('0'))
+                   : address.rightJustified(8, QChar('0'));
+    };
+    std::sort(palette.begin(), palette.end(), [&sortKeyOf](const QVariant &left, const QVariant &right) {
         const QVariantMap leftMap = left.toMap();
         const QVariantMap rightMap = right.toMap();
         const QString leftCategory = leftMap.value(QStringLiteral("category")).toString();
         const QString rightCategory = rightMap.value(QStringLiteral("category")).toString();
         if (leftCategory != rightCategory)
             return leftCategory < rightCategory;
-        return leftMap.value(QStringLiteral("typeId")).toString()
-               < rightMap.value(QStringLiteral("typeId")).toString();
+        return sortKeyOf(leftMap) < sortKeyOf(rightMap);
     });
     m_palette = palette;
     emit paletteChanged();
@@ -1189,19 +1198,10 @@ QString UiViewModel::cardIdOf(const QString &typeId) const
 
 QString UiViewModel::uniqueEventId(const QString &cardId) const
 {
-    // 事件 id = 卡片 id + 序号：
-    // 卡片 id 由插件按 guid 配置（如 av.g01.loadfile），全局唯一，
-    // 所以不同项目里的同类事件也不会撞 id；同一张卡片的多个事件用序号区分。
-    const QString prefix = cardId.isEmpty() ? QStringLiteral("event") : cardId;
-    int counter = 1;
-    QString id = QStringLiteral("%1.%2").arg(prefix).arg(counter);
-    for (ls::IQueue *queue : m_app.queues()) {
-        while (queue && queue->findEvent(id)) {
-            ++counter;
-            id = QStringLiteral("%1.%2").arg(prefix).arg(counter);
-        }
-    }
-    return id;
+    // 事件 id 用标准全局唯一 ID（UUID）：直接生成即可，
+    // 不需要统计已有事件，也不会与别的项目/别的卡片重复。
+    Q_UNUSED(cardId)
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
 QString UiViewModel::uniqueQueueId() const

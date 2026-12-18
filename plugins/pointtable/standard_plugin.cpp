@@ -81,10 +81,10 @@ ControlPointTable makeStandardTable()
     add(table, ao(QStringLiteral("av.player.seekMs"), 0, 1.0, IoDataType::U32));
     add(table, ao(QStringLiteral("av.player.volume"), 2, 0.01));
 
-    // 音视频播放命令寄存器：起始地址 = 事件 guid（1~16）。
+    // 音视频播放命令寄存器：起始地址从 01 起顺序分配（与卡片 guid 无关）。
     // 事件按 Modbus TCP 写单个寄存器（FC16）下发，数据即事件参数值。
-    for (int guid = 1; guid <= 16; ++guid) {
-        add(table, ao(QStringLiteral("av.cmd.g%1").arg(guid, 2, 10, QChar('0')), guid));
+    for (int address = 1; address <= 16; ++address) {
+        add(table, ao(QStringLiteral("av.cmd.a%1").arg(address, 2, 10, QChar('0')), address));
     }
 
     // 电源

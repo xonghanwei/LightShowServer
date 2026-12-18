@@ -199,7 +199,7 @@ private:
     void loadDefaultDirectory();
     QVariantMap eventToMap(ls::IEvent *event, double pixelsPerMinute) const;
     ls::IEvent *findEvent(const QString &queueId, const QString &eventId) const;
-    /** 生成唯一事件 id：卡片 id（按 guid 配置）+ 序号，跨项目也不会撞。 */
+    /** 生成事件 id：标准全局唯一 ID（UUID），直接生成，不统计已有事件。 */
     QString uniqueEventId(const QString &cardId) const;
     /** 事件卡片 id：插件按 guid 配置（defaultEventUi 的 id），没配置就用类型 id。 */
     QString cardIdOf(const QString &typeId) const;

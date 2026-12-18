@@ -9,6 +9,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTime>
+#include <QSet>
+#include <QUuid>
 #include <QtTest>
 
 class TestViewModel : public QObject
@@ -727,25 +729,29 @@ void TestViewModel::avPlaybackCardsInPalette()
     const QVariantList palette = vm.palette();
     QStringList avTypes;
     QStringList avNames;
+    QStringList avCardIds;
     for (const QVariant &entry : palette) {
         const QVariantMap item = entry.toMap();
         if (item.value(QStringLiteral("category")).toString() != QStringLiteral("音视频"))
             continue;
         const QString typeId = item.value(QStringLiteral("typeId")).toString();
-        if (!typeId.startsWith(QStringLiteral("av.g")))
+        if (!typeId.startsWith(QStringLiteral("av.cmd.")))
             continue;
         avTypes.append(typeId);
         avNames.append(item.value(QStringLiteral("name")).toString());
+        avCardIds.append(item.value(QStringLiteral("cardId")).toString());
     }
 
     // 16 张卡片，名称与设备指令表一致。
     QCOMPARE(avTypes.size(), 16);
     QCOMPARE(avNames.first(), QStringLiteral("加载文件"));
     QCOMPARE(avNames.last(), QStringLiteral("列表模式"));
-    // 顺序按 guid 1~16（类型 id 里带 gNN）。
-    for (int i = 0; i < avTypes.size(); ++i) {
-        QVERIFY2(avTypes.at(i).contains(QStringLiteral("g%1").arg(i + 1, 2, 10, QChar('0'))),
-                 qPrintable(avTypes.at(i)));
+    // 卡片 id 是标准全局唯一 ID（UUID）：不重复、不是序号。
+    QSet<QString> uniqueCardIds;
+    for (const QString &cardId : avCardIds) {
+        QVERIFY2(!QUuid::fromString(cardId).isNull(), qPrintable(cardId));
+        QVERIFY2(!uniqueCardIds.contains(cardId), qPrintable(cardId));
+        uniqueCardIds.insert(cardId);
     }
 
     // 卡片能放进「音视频播放」队列。
@@ -756,33 +762,32 @@ void TestViewModel::avPlaybackCardsInPalette()
     QVERIFY(vm.addEvent(queueId, avTypes.first(), 0));
     QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("events")).toList().size(), 1);
 
-    // 事件实例 id 按卡片 id（guid）派生：av.g01.loadfile.1，
-    // 跨项目也不会撞；同一张卡片的下一个事件序号递增。
+    // 事件实例 id 是标准全局唯一 ID（UUID）：直接生成，不用统计前面的事件。
     const QVariantList events = vm.queues().first().toMap()
                                     .value(QStringLiteral("events")).toList();
     const QString eventId = events.first().toMap().value(QStringLiteral("id")).toString();
-    QVERIFY2(eventId.startsWith(avTypes.first() + QStringLiteral(".")), qPrintable(eventId));
+    QVERIFY2(!QUuid::fromString(eventId).isNull(), qPrintable(eventId));
     QVERIFY(vm.addEvent(queueId, avTypes.first(), 0));
     const QVariantList events2 = vm.queues().first().toMap()
                                      .value(QStringLiteral("events")).toList();
     QVERIFY(events2.first().toMap().value(QStringLiteral("id")).toString()
             != events2.last().toMap().value(QStringLiteral("id")).toString());
 
-    // 调色板带卡片 id：插件按 guid 配置的规范 id。
+    // 调色板带卡片 id：插件配置的标准全局唯一 ID。
     for (const QVariant &entry : palette) {
         const QVariantMap item = entry.toMap();
         if (item.value(QStringLiteral("typeId")).toString() == avTypes.first())
-            QCOMPARE(item.value(QStringLiteral("cardId")).toString(), avTypes.first());
+            QCOMPARE(item.value(QStringLiteral("cardId")).toString(), avCardIds.first());
     }
 
-    // 内置类型没有单独配置卡片 id：实例 id 用类型 id + 序号。
+    // 内置类型的事件实例 id 同样是标准全局唯一 ID。
     QVERIFY(vm.addQueue(QStringLiteral("light")));
     const QString lightQueueId = vm.queues().last().toMap().value(QStringLiteral("id")).toString();
     QVERIFY(vm.addEvent(lightQueueId, QStringLiteral("light"), 0));
     const QString lightEventId = vm.queues().last().toMap()
                                      .value(QStringLiteral("events")).toList().first().toMap()
                                      .value(QStringLiteral("id")).toString();
-    QVERIFY2(lightEventId.startsWith(QStringLiteral("light.")), qPrintable(lightEventId));
+    QVERIFY2(!QUuid::fromString(lightEventId).isNull(), qPrintable(lightEventId));
 
     ls::EventPluginManager::instance().clear();
 }
