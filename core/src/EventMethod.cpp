@@ -307,7 +307,7 @@ void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &type
         // 插件类型自带同名方法（字段与取值约束更全），不覆盖。
         if (!registry.contains(typeId, QStringLiteral("writeMultipleRegisters"))) {
             QVariantMap p;
-            p.insert(QStringLiteral("slave"), pIntNamed(0, 247, QStringLiteral("从机地址"), false, QVariant()));
+            p.insert(QStringLiteral("slave"), pIntNamed(0, 247, QStringLiteral("从机地址"), false, 1));
             p.insert(QStringLiteral("function"), pIntNamed(0, 255, QStringLiteral("功能码"), false, 16));
             p.insert(QStringLiteral("address"), pIntNamed(0, 65535, QStringLiteral("起始地址"), false, 1));
             p.insert(QStringLiteral("value"), pIntNamed(0, 65535, QStringLiteral("寄存器数据"), false, 0));

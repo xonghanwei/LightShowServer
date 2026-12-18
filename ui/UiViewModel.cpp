@@ -6,6 +6,8 @@
 #include "lightshow/Timeline.h"
 
 #include <QCoreApplication>
+#include <QDate>
+#include <QDesktopServices>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -14,6 +16,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTextStream>
 #include <QTime>
 #include <QUuid>
@@ -204,6 +207,41 @@ void UiViewModel::onCoreStatus()
     refreshAll();
 }
 
+QString UiViewModel::logFilePath() const
+{
+    // 日志按天分文件，默认放在程序目录的 logs 下；
+    // 程序目录不可写（装在系统盘）时退回用户数据目录。
+    QString dir = QDir(QCoreApplication::applicationDirPath())
+                      .absoluteFilePath(QStringLiteral("logs"));
+    if (!QDir().mkpath(dir)) {
+        dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                  .absoluteFilePath(QStringLiteral("logs"));
+        QDir().mkpath(dir);
+    }
+    return QDir(dir).absoluteFilePath(QStringLiteral("lightshow-%1.log")
+                                          .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd"))));
+}
+
+void UiViewModel::openLogFile()
+{
+    const QString path = logFilePath();
+    if (!QFile::exists(path))
+        return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+void UiViewModel::writeLogToFile(const QString &line)
+{
+    // 日志必须落盘：出问题后现场能翻到记录。
+    QFile file(logFilePath());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream out(&file);
+    out << line << Qt::endl;
+    out.flush();
+    file.close();
+}
+
 void UiViewModel::onCoreLog(int level, const QString &message)
 {
     // 日志格式：时间 + 类型 + 内容。
@@ -212,7 +250,9 @@ void UiViewModel::onCoreLog(int level, const QString &message)
                           ? QString::fromUtf8(levelNames[level]) : QStringLiteral("信息");
     const QString stamp = QDateTime::currentDateTime()
                               .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"));
-    m_logLines.append(QStringLiteral("%1  %2  %3").arg(stamp, name, message));
+    const QString line = QStringLiteral("%1  %2  %3").arg(stamp, name, message);
+    m_logLines.append(line);
+    writeLogToFile(line);
     m_logEntries.append(QVariantMap {
         { QStringLiteral("time"), stamp },
         { QStringLiteral("level"), name },

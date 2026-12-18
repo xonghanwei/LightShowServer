@@ -3292,11 +3292,11 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY(keys.contains(QStringLiteral("params.count")));
     QVERIFY(keys.contains(QStringLiteral("params.length")));
 
-    // 从机地址默认留空（按设备填写），起始地址默认按 01 起顺序预置（加载文件 → 1）。
+    // 从机地址默认 01（一般不用改），起始地址默认按 01 起顺序预置（加载文件 → 1）。
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("method")).toString(),
              QStringLiteral("writeMultipleRegisters"));
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.slave")).toString(),
-             QString());
+             QStringLiteral("01"));
     // 协议字段按十六进制显示：起始地址 1 → 0001（2 字节）。
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toString(),
              QStringLiteral("0001"));

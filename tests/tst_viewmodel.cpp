@@ -28,6 +28,7 @@ private slots:
     void startupLogFormat();
     void eventDefaultValues();
     void unifiedEventProtocol();
+    void logFileWritten();
     void autoSaveProject();
     void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
@@ -499,6 +500,26 @@ void TestViewModel::autoSaveProject()
     QVERIFY(vm.autoSaveProject());
     // 备份文件：自动保存会覆盖原文件，留一份 .bak 便于回退。
     QVERIFY(QFile::exists(path + QStringLiteral(".bak")));
+}
+
+void TestViewModel::logFileWritten()
+{
+    UiViewModel vm;
+    // 日志必须落盘：启动后日志文件就已生成，并写入了启动记录。
+    const QString path = vm.logFilePath();
+    QVERIFY2(QFile::exists(path), qPrintable(path));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString content = QString::fromUtf8(file.readAll());
+    QVERIFY2(content.contains(QStringLiteral("程序已启动")), "日志文件里没有启动记录");
+    // 格式：时间 + 类型 + 内容。
+    QVERIFY(content.contains(QStringLiteral("信息")));
+    file.close();
+
+    // 再追加一条日志后，文件内容随之增长。
+    const qint64 before = QFileInfo(path).size();
+    vm.setEventProtocol(QStringLiteral("Modbus TCP"));
+    QVERIFY(QFileInfo(path).size() > before);
 }
 
 void TestViewModel::unifiedEventProtocol()

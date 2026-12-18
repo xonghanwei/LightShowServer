@@ -184,7 +184,7 @@ QVariantMap slaveParam()
     def.insert(QStringLiteral("required"), false);
     def.insert(QStringLiteral("min"), 0);
     def.insert(QStringLiteral("max"), 247);
-    def.insert(QStringLiteral("default"), QVariant());   // 留空：按设备填写
+    def.insert(QStringLiteral("default"), 1);   // 默认 01：一般不用改
     def.insert(QStringLiteral("label"), QStringLiteral("从机地址"));
     def.insert(QStringLiteral("format"), QStringLiteral("hex"));
     def.insert(QStringLiteral("bytes"), 1);
@@ -318,7 +318,7 @@ public:
         payload.params.insert(QStringLiteral("transactionId"), QStringLiteral("自动递增"));
         payload.params.insert(QStringLiteral("protocolId"), QStringLiteral("0000"));
         payload.params.insert(QStringLiteral("frameLength"), QStringLiteral("0006"));
-        payload.params.insert(QStringLiteral("slave"), QVariant());   // 从机地址留空，按设备填写
+        payload.params.insert(QStringLiteral("slave"), 1);   // 从机地址默认 01
         payload.params.insert(QStringLiteral("function"), 16);
         payload.params.insert(QStringLiteral("address"), card->address);
         payload.params.insert(QStringLiteral("count"), 1);

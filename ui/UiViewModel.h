@@ -156,6 +156,8 @@ public:
     Q_INVOKABLE bool setEventProtocol(const QString &protocol);
     /** 自动保存当前项目：改动后延时自动存，程序关闭前也存一次。 */
     Q_INVOKABLE bool autoSaveProject();
+    /** 日志文件路径：程序目录下 logs/lightshow-YYYYMMDD.log。 */
+    Q_INVOKABLE QString logFilePath() const;
     /** 可用的队列类型：类型注册表里能建队列的类型（事件类型不在其中）。 */
     Q_INVOKABLE QVariantList queueTypeOptions() const;
     /** 队列内的事件列表（供队列属性窗口展示）。 */
@@ -198,6 +200,10 @@ signals:
 
 private slots:
     void onCoreStatus();
+    /** 把一条日志追加写入日志文件。 */
+    void writeLogToFile(const QString &line);
+    /** 用系统默认程序打开日志文件（现场排查用）。 */
+    Q_INVOKABLE void openLogFile();
     /** 读取程序配置里的统一协议。 */
     QString readEventProtocolFromConfig() const;
     /** 把统一协议应用到方法表：所有事件都用这个协议对应的方法。 */
