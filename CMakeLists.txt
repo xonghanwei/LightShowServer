@@ -68,6 +68,8 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 $<TARGET_FILE:ls_events_demo> "${LS_BIN_DIR}/plugins/"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:ls_events_av_playback> "${LS_BIN_DIR}/plugins/"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 $<TARGET_FILE:ls_queues_demo> "${LS_BIN_DIR}/plugins/"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/examples/demo.json" "${LS_BIN_DIR}/demo.json"
@@ -75,7 +77,8 @@ if(WIN32)
                 "${CMAKE_SOURCE_DIR}/examples/demo-gateway.json" "${LS_BIN_DIR}/demo-gateway.json"
     )
     set(_ls_deploy_deps
-        lightshow-server ls_points_standard ls_points_demo ls_events_demo ls_queues_demo)
+        lightshow-server ls_points_standard ls_points_demo ls_events_demo ls_events_av_playback
+        ls_queues_demo)
 
     if(TARGET lightshow-ui)
         list(APPEND _ls_deploy_deps lightshow-ui)

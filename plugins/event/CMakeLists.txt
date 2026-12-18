@@ -1,1 +1,2 @@
 add_event_plugin(ls_events_demo event_plugin.cpp)
+add_event_plugin(ls_events_av_playback av_playback_plugin.cpp)

@@ -368,6 +368,18 @@ void UiViewModel::refreshPalette()
                     QJsonArray::fromStringList(descriptor.allowedEventTypes.values()).toVariantList());
         palette.append(item);
     }
+    // 卡片按分类与类型 id 排序：界面顺序稳定（不随哈希顺序漂移），
+    // 插件卡片按 guid 先后排列。
+    std::sort(palette.begin(), palette.end(), [](const QVariant &left, const QVariant &right) {
+        const QVariantMap leftMap = left.toMap();
+        const QVariantMap rightMap = right.toMap();
+        const QString leftCategory = leftMap.value(QStringLiteral("category")).toString();
+        const QString rightCategory = rightMap.value(QStringLiteral("category")).toString();
+        if (leftCategory != rightCategory)
+            return leftCategory < rightCategory;
+        return leftMap.value(QStringLiteral("typeId")).toString()
+               < rightMap.value(QStringLiteral("typeId")).toString();
+    });
     m_palette = palette;
     emit paletteChanged();
 }

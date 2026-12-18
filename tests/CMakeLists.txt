@@ -5,9 +5,10 @@ target_compile_definitions(tst_core PRIVATE
     LS_DEMO_PLUGIN_PATH="$<TARGET_FILE:ls_points_demo>"
     LS_EVENT_PLUGIN_PATH="$<TARGET_FILE:ls_events_demo>"
     LS_QUEUE_PLUGIN_PATH="$<TARGET_FILE:ls_queues_demo>"
+    LS_AV_PLAYBACK_PLUGIN_PATH="$<TARGET_FILE:ls_events_av_playback>"
 )
 add_dependencies(tst_core
-    ls_points_standard ls_points_demo ls_events_demo ls_queues_demo)
+    ls_points_standard ls_points_demo ls_events_demo ls_queues_demo ls_events_av_playback)
 add_test(NAME tst_core COMMAND tst_core)
 
 add_executable(tst_viewmodel

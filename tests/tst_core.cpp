@@ -44,6 +44,7 @@ private slots:
     void timelineModel();
     void eventQueueUiInterface();
     void eventQueuePlugins();
+    void avPlaybackEventCards();
     void projectRoundTrip();
     void applicationSaveRoundTrip();
     void loadSkipsUnregisteredQueues();
@@ -1320,6 +1321,63 @@ void TestCore::eventQueuePlugins()
     // 恢复加载，避免影响后续项目加载用例。
     QVERIFY2(eventPlugins.loadFile(LS_EVENT_PLUGIN_PATH, &error), qPrintable(error));
     QVERIFY2(queuePlugins.loadFile(LS_QUEUE_PLUGIN_PATH, &error), qPrintable(error));
+}
+
+/**
+ * 音视频播放事件插件：按设备指令表提供 guid 1~16 共 16 张事件卡片，
+ * 卡片名与表格一致，归在「音视频」分类，并可放进内置的「音视频播放」队列。
+ */
+void TestCore::avPlaybackEventCards()
+{
+    auto &eventPlugins = ls::EventPluginManager::instance();
+    auto &queuePlugins = ls::QueuePluginManager::instance();
+    eventPlugins.clear();
+
+    QString error;
+    QVERIFY2(eventPlugins.loadFile(LS_AV_PLAYBACK_PLUGIN_PATH, &error), qPrintable(error));
+    QVERIFY(eventPlugins.pluginIds().contains(QStringLiteral("ls-events-av-playback")));
+
+    const QStringList expectedNames = {
+        QStringLiteral("加载文件"), QStringLiteral("SEEK"), QStringLiteral("播放开关"),
+        QStringLiteral("暂停"), QStringLiteral("上/下一个"), QStringLiteral("静音开关"),
+        QStringLiteral("副屏开关"), QStringLiteral("淡入开关"), QStringLiteral("淡出开关"),
+        QStringLiteral("MIDI开关"), QStringLiteral("时间码开关"), QStringLiteral("全屏开关"),
+        QStringLiteral("快照"), QStringLiteral("音量"), QStringLiteral("变速"),
+        QStringLiteral("列表模式") };
+    QCOMPARE(expectedNames.size(), 16);
+
+    const QStringList typeIds = eventPlugins.typeIds();
+    QCOMPARE(typeIds.size(), expectedNames.size());
+
+    auto &registry = ls::ShowTypeRegistry::instance();
+    for (int i = 0; i < expectedNames.size(); ++i) {
+        const QString typeId = typeIds.at(i);
+        const ls::ShowTypeDescriptor descriptor = registry.descriptor(typeId);
+        QVERIFY2(descriptor.valid(), qPrintable(typeId));
+        QCOMPARE(descriptor.name, expectedNames.at(i));
+        QCOMPARE(descriptor.category, QStringLiteral("音视频"));
+        // guid 编在类型 id 里，与指令表一一对应（g01 ~ g16）。
+        QVERIFY2(typeId.contains(QStringLiteral("g%1").arg(i + 1, 2, 10, QChar('0'))),
+                 qPrintable(typeId));
+    }
+
+    // 卡片可放进内置的「音视频播放」队列。
+    QVERIFY(registry.isCompatible(QStringLiteral("av"), typeIds.first()));
+    auto queue = registry.createQueue(QStringLiteral("av"));
+    QVERIFY(queue);
+    auto event = registry.createEvent(typeIds.first());
+    QVERIFY(event);
+    event->setId(QStringLiteral("e-av-1"));
+    QCOMPARE(queue->addEvent(event.get()), ls::Ok);
+    event.release();
+
+    // 卸载插件后队列不再接受这些类型，兼容关系不残留。
+    QVERIFY(eventPlugins.unload(QStringLiteral("ls-events-av-playback")));
+    QVERIFY(!registry.isCompatible(QStringLiteral("av"), typeIds.first()));
+
+    // 恢复加载，避免影响后续项目加载用例（队列插件全程未动）。
+    QVERIFY2(eventPlugins.loadFile(LS_EVENT_PLUGIN_PATH, &error), qPrintable(error));
+    QVERIFY(queuePlugins.pluginIds().contains(QStringLiteral("ls-queues-demo")));
 }
 
 void TestCore::projectRoundTrip()

@@ -216,6 +216,17 @@ bool EventPluginManager::loadFile(const QString &path, QString *error)
         };
         registry.registerType(descriptor);
         entry->registeredTypeIds.append(typeId);
+
+        // 插件声明的兼容队列：把该事件类型补进对应队列的可接受事件集合，
+        // 插件事件卡片才能直接拖进这些队列（如内置的「音视频播放」）。
+        for (const QString &queueTypeId : plugin->compatibleQueueTypes(typeId)) {
+            ShowTypeDescriptor queueDescriptor = registry.descriptor(queueTypeId);
+            if (!queueDescriptor.valid())
+                continue;
+            queueDescriptor.allowedEventTypes.insert(typeId);
+            registry.registerType(queueDescriptor);
+            entry->queueCompatibility[typeId].append(queueTypeId);
+        }
     }
 
     m_entries.emplace(id, std::move(entry));
@@ -315,6 +326,17 @@ bool EventPluginManager::unload(const QString &id)
     if (it == m_entries.end())
         return false;
     ShowTypeRegistry &registry = ShowTypeRegistry::instance();
+    // 先撤销对队列的兼容补充：队列不保留已卸载插件的事件类型。
+    const QHash<QString, QStringList> compatibility = it->second->queueCompatibility;
+    for (auto compat = compatibility.cbegin(); compat != compatibility.cend(); ++compat) {
+        for (const QString &queueTypeId : compat.value()) {
+            ShowTypeDescriptor queueDescriptor = registry.descriptor(queueTypeId);
+            if (!queueDescriptor.valid())
+                continue;
+            queueDescriptor.allowedEventTypes.remove(compat.key());
+            registry.registerType(queueDescriptor);
+        }
+    }
     const QStringList registered = it->second->registeredTypeIds;
     for (auto typeIt = registered.crbegin(); typeIt != registered.crend(); ++typeIt)
         registry.unregisterType(*typeIt);

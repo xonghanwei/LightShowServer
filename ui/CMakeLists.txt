@@ -25,9 +25,15 @@ target_compile_definitions(lightshow-ui PRIVATE
 if(NOT DEFINED LS_BIN_DIR)
     set(LS_BIN_DIR "${CMAKE_SOURCE_DIR}/bin")
 endif()
-add_custom_command(TARGET lightshow-ui POST_BUILD
+file(GLOB_RECURSE LS_UI_QML_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml")
+set(LS_QML_SYNC_STAMP "${CMAKE_CURRENT_BINARY_DIR}/qml_sync.stamp")
+add_custom_command(OUTPUT "${LS_QML_SYNC_STAMP}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LS_BIN_DIR}/qml"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/qml" "${LS_BIN_DIR}/qml"
+    COMMAND ${CMAKE_COMMAND} -E touch "${LS_QML_SYNC_STAMP}"
+    DEPENDS ${LS_UI_QML_FILES}
     COMMENT "同步 QML 到部署目录 ${LS_BIN_DIR}/qml"
 )
+add_custom_target(ls_qml_sync ALL DEPENDS "${LS_QML_SYNC_STAMP}")
+add_dependencies(lightshow-ui ls_qml_sync)

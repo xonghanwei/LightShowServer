@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <QPluginLoader>
+#include <QHash>
 #include <QStringList>
 
 #include <map>
@@ -34,6 +35,17 @@ public:
 
     /** 事件分类标签：UI 按此把事件卡片分页；返回空时按插件名归类。 */
     virtual QString category(const QString &typeId) const { Q_UNUSED(typeId); return QString(); }
+
+    /**
+     * 该事件类型可放入的队列类型 id。
+     * 插件声明后，加载时会把事件类型补进对应队列的可接受事件集合
+     * （内置队列的类型 id 不必写死在插件里）。
+     */
+    virtual QStringList compatibleQueueTypes(const QString &eventTypeId) const
+    {
+        Q_UNUSED(eventTypeId);
+        return {};
+    }
 };
 
 /** 队列插件：提供一个或多个队列类型、兼容事件集合及默认 UI 属性。 */
@@ -97,6 +109,8 @@ private:
         IEventPlugin *plugin = nullptr;      // 由 loader 持有
         ComponentPluginInfo info;
         QStringList registeredTypeIds;
+        /** 事件类型 → 被补充了兼容关系的队列类型 id（卸载时撤销）。 */
+        QHash<QString, QStringList> queueCompatibility;
     };
 
     QString resolvePath(const QString &idOrPath) const;
