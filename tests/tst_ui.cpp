@@ -2269,6 +2269,10 @@ void TestUi::queueEventContainerScrollAndZoom()
     QVERIFY(copiedEvents.last().toMap().value(QStringLiteral("name")).toString()
                 .endsWith(QStringLiteral(" 副本")));
 
+    // 复制事件会重建队列委托：旧的事件容器指针已经失效，必须重新取。
+    eventFlick = findEventFlick(firstQueueId);
+    QVERIFY(eventFlick != nullptr);
+
     // 时间轴缩放后事件卡片与事件容器内容同步放大；尺寸缩放仍保持统一。
     const double contentBefore = eventFlick->property("contentWidth").toDouble();
     QVERIFY(m_viewModel->setZoom(2.0));
@@ -2313,6 +2317,9 @@ void TestUi::queueEventContainerScrollAndZoom()
     QVERIFY(QMetaObject::invokeMethod(timelineCard, "scrollViewportToRatio",
                                       Qt::DirectConnection, Q_ARG(QVariant, 0.25)));
     QTest::qWait(250);
+    // 联动过程中委托可能重建：用之前重新取一次容器指针。
+    eventFlick = findEventFlick(firstQueueId);
+    QVERIFY(eventFlick != nullptr);
     const double maxScroll = eventFlick->property("contentWidth").toDouble()
                              - eventFlick->width();
     QVERIFY(maxScroll > 0.0);
@@ -2359,6 +2366,9 @@ void TestUi::queueEventContainerScrollAndZoom()
 
     // 事件卡片不能越过轨道右边界（即使模型里的时间超出内容末端）。
     const double ppm = m_viewModel->timeline().value(QStringLiteral("pixelsPerMinute")).toDouble();
+    // 拖拽事件会更新模型并可能重建委托：容器指针用之前重新取。
+    eventFlick = findEventFlick(firstQueueId);
+    QVERIFY(eventFlick != nullptr);
     const double trackWidth = eventFlick->property("contentWidth").toDouble();
     const double maxEventX = trackWidth - eventItem->width();
     QVERIFY(ppm > 0.0);

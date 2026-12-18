@@ -41,6 +41,11 @@ class UiViewModel : public QObject
 
 public:
     explicit UiViewModel(QObject *parent = nullptr);
+    /**
+     * 析构：核心（ShowApplication）析构时还会发信号（停演、状态刷新），
+     * 这里先断开连接，避免回调进已经释放的成员。
+     */
+    ~UiViewModel() override;
 
     QString projectName() const;
     QString status() const;
@@ -191,7 +196,6 @@ private:
     QString uniqueQueueId() const;
     QString uniqueGatewayId(const QHash<QString, ls::GatewaySpec> &existing) const;
 
-    ls::ShowApplication m_app;
     QVariantMap m_timeline;
     QVariantMap m_projectInfo;
     QVariantList m_ticks;
@@ -206,6 +210,9 @@ private:
     QString m_currentProjectPath;   // 当前项目文件路径（打开/保存后更新）
     QString m_defaultDirectory;     // 配置文件里的默认项目保存目录
     int m_eventCounter = 0;
+    // 核心放最后声明 → 最先销毁：它析构时（停演等）仍会发信号，
+    // 那时上面这些成员都还活着，回调不会碰到已释放的内存。
+    ls::ShowApplication m_app;
 };
 
 #endif // LS_UIVIEWMODEL_H

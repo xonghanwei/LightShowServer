@@ -102,6 +102,16 @@ UiViewModel::UiViewModel(QObject *parent)
         onCoreLog(1, QStringLiteral("热备已启动: ") + m_app.redundancyStatus());
 }
 
+UiViewModel::~UiViewModel()
+{
+    // 核心析构时还会发信号（停演、状态刷新、时间推进）：
+    // 这里先把连接断开，否则回调会落到已经释放的成员上（写已释放的容器 → 崩溃）。
+    m_refreshTimer.stop();
+    disconnect(&m_app, nullptr, this, nullptr);
+    disconnect(m_app.clock(), nullptr, this, nullptr);
+    disconnect(m_app.timeline(), nullptr, this, nullptr);
+}
+
 QString UiViewModel::projectName() const
 {
     return m_app.project() ? m_app.project()->meta.name : QStringLiteral("未加载项目");
