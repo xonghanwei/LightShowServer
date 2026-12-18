@@ -1117,22 +1117,62 @@ Rectangle {
             }
 
 
-                // 底部滑块只滚动事件轨道内容，不影响整行队列卡片的显示位置。
-                ScrollBar {
+                // 底部滑动条只滚动事件轨道内容，不影响整行队列卡片的显示位置。
+                // 与时间轴刻度下方的滑动条完全同款（同样的自绘结构、手柄宽度算法与配色）：
+                // 原生 ScrollBar 在不同平台风格下外观差异很大，两个滑块看着对不上。
+                Item {
                     id: horizontalBar
                     objectName: "queueHorizontalScrollBar"
-                    orientation: Qt.Horizontal
-                    policy: ScrollBar.AlwaysOn
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 12
+                    Layout.preferredHeight: 20
                     // 滑轨起点与事件轨道、时间轴刻度区对齐：
                     // 卡片左边距 8 + 左侧信息栏 142 = 150，与时间轴的刻度区同宽。
                     // 否则同样的比例会落在不同的屏幕位置，两个滑块看起来对不上。
                     Layout.leftMargin: root.leftPanelWidth + 8
 
-                    // 手柄宽度与位置都按时间轴的可视比例算：
-                    // 与时间轴刻度下方的滑动条完全一致，两边同时到头。
-                    size: root.timelineVisibleRatio
+                    // 位置：事件轨道视口在轨道全部内容里的比例（0 = 最左，1 = 最右）。
+                    property real position: 0
+                    // 手柄宽度：与时间轴滑动条同一算法（按可视窗口占全部内容的比例）。
+                    readonly property real handleWidth: Math.max(24, width * root.timelineVisibleRatio)
+
+                    // 滑轨
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 4
+                        radius: 2
+                        color: "#E0E0E0"
+                    }
+
+                    // 手柄：位置与时间轴滑动条的手柄一一对应。
+                    Rectangle {
+                        id: barHandle
+                        objectName: "queueHorizontalScrollHandle"
+                        width: horizontalBar.handleWidth
+                        height: 12
+                        radius: 3
+                        color: "#1565C0"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: horizontalBar.position * (horizontalBar.width - width)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: function (mouse) { applyAt(mouse.x) }
+                        onPositionChanged: function (mouse) {
+                            if (pressed)
+                                applyAt(mouse.x)
+                        }
+                        function applyAt(x) {
+                            const total = horizontalBar.width - horizontalBar.handleWidth
+                            const ratio = total > 0
+                                        ? Math.max(0, Math.min(1, (x - horizontalBar.handleWidth / 2) / total))
+                                        : 0
+                            horizontalBar.position = ratio
+                        }
+                    }
 
                     function syncFromView() {
                         const target = root.trackRatio

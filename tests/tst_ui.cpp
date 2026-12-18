@@ -3172,6 +3172,23 @@ void TestUi::queueSliderDragToEndSyncsTimeline()
              qPrintable(QStringLiteral("时间轴位置滑块没有到最右: %1")
                             .arg(slider->property("visualPosition").toDouble())));
 
+    // 两个滑块的手柄必须像素级一致（同一个起点、同样的宽度、同一位置）：
+    // 队列底部与时间轴刻度下方都是自绘的同款滑动条，看着才对得上。
+    auto *queueHandle = qobject_cast<QQuickItem *>(
+        findObject(QStringLiteral("queueHorizontalScrollHandle")));
+    auto *timeHandle = qobject_cast<QQuickItem *>(
+        findObject(QStringLiteral("timelinePositionHandle")));
+    QVERIFY(queueHandle != nullptr);
+    QVERIFY(timeHandle != nullptr);
+    QVERIFY2(qAbs(queueHandle->width() - timeHandle->width()) < 1.0,
+             qPrintable(QStringLiteral("两个滑块的手柄宽度不一致: %1 / %2")
+                            .arg(queueHandle->width()).arg(timeHandle->width())));
+    QVERIFY2(qAbs(queueHandle->mapToScene(QPointF(0, 0)).x()
+                  - timeHandle->mapToScene(QPointF(0, 0)).x()) < 1.0,
+             qPrintable(QStringLiteral("两个滑块的手柄位置不一致: %1 / %2")
+                            .arg(queueHandle->mapToScene(QPointF(0, 0)).x())
+                            .arg(timeHandle->mapToScene(QPointF(0, 0)).x())));
+
     // 队列事件轨道也必须滚到底：内容末尾不能藏在视口外。
     QObject *queuesRepeater = findObject(QStringLiteral("queuesRepeater"));
     QVERIFY(queuesRepeater != nullptr);
