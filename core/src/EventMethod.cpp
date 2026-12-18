@@ -128,6 +128,15 @@ QVariantMap pInt(int min, int max, bool required = true, const QVariant &default
     return paramDef(QStringLiteral("int"), required, min, max, defaultValue);
 }
 
+/** 带中文显示名的数值参数（属性页按它显示标签）。 */
+QVariantMap pIntNamed(int min, int max, const QString &label, bool required = true,
+                     const QVariant &defaultValue = QVariant())
+{
+    QVariantMap def = pInt(min, max, required, defaultValue);
+    def.insert(QStringLiteral("label"), label);
+    return def;
+}
+
 QVariantMap pNumber(double min, double max, bool required = true,
                     const QVariant &defaultValue = QVariant(), const QString &unit = QString())
 {
@@ -221,6 +230,15 @@ QString evaluateStringExpr(const QString &expr, const QVariantMap &params, bool 
     return QString();
 }
 
+/** ArtNet 序列号：每发一帧递增，接收端据此判断新旧。 */
+quint8 nextArtNetSequence()
+{
+    static quint8 sequence = 0;
+    const quint8 current = sequence;
+    sequence = static_cast<quint8>((sequence + 1) & 0xFF);
+    return current;
+}
+
 /** 解析十六进制字节串（允许空格与 0x 前缀）。 */
 QByteArray parseHexBytes(const QString &text)
 {
@@ -251,15 +269,11 @@ QByteArray parseHexBytes(const QString &text)
 void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &typeId)
 {
     {
-        // 通用方法用固定槽位（自动分配到前 20 个里的空位）。
+        // ArtNet 只需三个输入：域、通道、值；其余按 ArtNet 标准自动组织。
         QVariantMap p;
-        p.insert(QStringLiteral("sequence"), pInt(0, 255, false, 0));
-        p.insert(QStringLiteral("physical"), pInt(0, 255, false, 0));
-        p.insert(QStringLiteral("subUni"), pInt(0, 15, false, 0));
-        p.insert(QStringLiteral("net"), pInt(0, 127, false, 0));
-        // 数据数量与数据内容都留空：由事件卡片（属性页）填写。
-        p.insert(QStringLiteral("dataLength"), pInt(0, 1500, false, QVariant()));
-        p.insert(QStringLiteral("data"), pString(false));
+        p.insert(QStringLiteral("domain"), pIntNamed(0, 255, QStringLiteral("域"), false, 0));
+        p.insert(QStringLiteral("channel"), pIntNamed(0, 511, QStringLiteral("通道"), false, 0));
+        p.insert(QStringLiteral("value"), pIntNamed(0, 255, QStringLiteral("值"), false, 0));
         EventMethodSpec spec;
         spec.typeId = typeId;
         spec.method = QStringLiteral("artnetDmx");
@@ -1136,23 +1150,17 @@ int EventMethodExecutor::executeRawFrame(const EventMethodSpec &spec, const QVar
 {
     QByteArray frame;
     if (spec.frameKind == EventFrameKind::ArtNetDmx) {
-        // ArtNet：报文头按标准组织，数据段留空由外部输入（数量与内容都在属性页填）。
-        QByteArray data = parseHexBytes(params.value(QStringLiteral("data")).toString());
-        const QVariant countValue = params.value(QStringLiteral("dataLength"));
-        if (countValue.isValid() && countValue.toInt() > 0) {
-            // 填写了数据数量：不足补零、超出截断。
-            const int count = countValue.toInt();
-            if (data.size() > count)
-                data.truncate(count);
-            else
-                data.resize(count, '\0');
-        }
-        frame = buildArtNetDmxPacket(
-            static_cast<quint8>(params.value(QStringLiteral("sequence")).toInt()),
-            static_cast<quint8>(params.value(QStringLiteral("physical")).toInt()),
-            static_cast<quint8>(params.value(QStringLiteral("subUni")).toInt()),
-            static_cast<quint8>(params.value(QStringLiteral("net")).toInt()),
-            data);
+        // ArtNet：只填域、通道、值，报文按标准组织。
+        const int domain = qBound(0, params.value(QStringLiteral("domain")).toInt(), 255);
+        const int channel = qBound(0, params.value(QStringLiteral("channel")).toInt(), 511);
+        const int value = qBound(0, params.value(QStringLiteral("value")).toInt(), 255);
+        // 域拆成子网与网络号（Universe = Sub-Net × 128 + Net）。
+        const quint8 subUni = static_cast<quint8>((domain >> 7) & 0x0F);
+        const quint8 net = static_cast<quint8>(domain & 0x7F);
+        // ArtDMX 数据区固定 512 通道，值落在指定通道上，其余为 0。
+        QByteArray data(512, '\0');
+        data[channel] = static_cast<char>(value);
+        frame = buildArtNetDmxPacket(nextArtNetSequence(), 0, subUni, net, data);
     } else {
         // 通用方法：事件内容就是填入的若干十六进制字节。
         QByteArray data = parseHexBytes(params.value(QStringLiteral("payload")).toString());

@@ -1524,12 +1524,9 @@ void TestCore::avPlaybackModbusFrame()
     // 通用方法：ArtNet 报文（数据段留空由外部输入）与通用十六进制报文。
     ls::EventPayload artnet;
     artnet.method = QStringLiteral("artnetDmx");
-    artnet.params.insert(QStringLiteral("sequence"), 7);
-    artnet.params.insert(QStringLiteral("physical"), 2);
-    artnet.params.insert(QStringLiteral("subUni"), 3);
-    artnet.params.insert(QStringLiteral("net"), 1);
-    artnet.params.insert(QStringLiteral("dataLength"), 4);
-    artnet.params.insert(QStringLiteral("data"), QStringLiteral("0102"));
+    artnet.params.insert(QStringLiteral("domain"), 1);      // 域：拆成子网与网络号
+    artnet.params.insert(QStringLiteral("channel"), 5);     // 通道
+    artnet.params.insert(QStringLiteral("value"), 200);     // 值（0~255）
     const ls::EventExecutionResult artnetResult =
         executor.execute(QStringLiteral("av.cmd.play"), artnet);
     QCOMPARE(artnetResult.code, int(ls::Ok));
@@ -1537,16 +1534,16 @@ void TestCore::avPlaybackModbusFrame()
     QCOMPARE(artnetFrame.left(8), QByteArray("Art-Net", 8));   // 包头
     QCOMPARE(quint8(artnetFrame.at(8)), quint8(0x00));        // OpCode 0x5000（小端）
     QCOMPARE(quint8(artnetFrame.at(9)), quint8(0x50));
-    QCOMPARE(be16At(artnetFrame, 10), quint16(14));            // 协议版本
-    QCOMPARE(quint8(artnetFrame.at(12)), quint8(7));           // Sequence
-    QCOMPARE(quint8(artnetFrame.at(13)), quint8(2));           // Physical
-    QCOMPARE(quint8(artnetFrame.at(14)), quint8(3));           // SubUni
-    QCOMPARE(quint8(artnetFrame.at(15)), quint8(1));           // Net
-    QCOMPARE(be16At(artnetFrame, 16), quint16(4));             // Length（数据数量）
-    QCOMPARE(quint8(artnetFrame.at(18)), quint8(0x01));        // 数据内容
-    QCOMPARE(quint8(artnetFrame.at(19)), quint8(0x02));
-    QCOMPARE(quint8(artnetFrame.at(20)), quint8(0x00));        // 数量不足补零
-    QCOMPARE(quint8(artnetFrame.at(21)), quint8(0x00));
+    QCOMPARE(be16At(artnetFrame, 10), quint16(14));            // 协议版本 14
+    QCOMPARE(quint8(artnetFrame.at(13)), quint8(0));           // Physical：固定 0
+    QCOMPARE(quint8(artnetFrame.at(14)), quint8(0));           // SubUni：域高位
+    QCOMPARE(quint8(artnetFrame.at(15)), quint8(1));           // Net：域低位
+    QCOMPARE(be16At(artnetFrame, 16), quint16(512));          // Length：DMX 数据区 512 通道
+    // DMX 每个通道 1 字节：值直接落在该通道上。
+    QCOMPARE(quint8(artnetFrame.at(18 + 5)), quint8(200));     // 通道 5 的值
+    QCOMPARE(quint8(artnetFrame.at(18 + 4)), quint8(0));       // 通道 4 为 0
+    QCOMPARE(quint8(artnetFrame.at(18 + 6)), quint8(0));       // 通道 6 为 0
+    QCOMPARE(artnetFrame.size(), 18 + 512);                    // 包头 18 + 数据区 512
 
     ls::EventPayload raw;
     raw.method = QStringLiteral("rawHex");

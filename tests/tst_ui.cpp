@@ -3389,10 +3389,12 @@ void TestUi::avPlaybackEventProperties()
     QStringList artnetKeys;
     for (const QVariant &entry : artnetFields)
         artnetKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
-    QVERIFY(artnetKeys.contains(QStringLiteral("params.dataLength")));
-    QVERIFY(artnetKeys.contains(QStringLiteral("params.data")));
-    QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.data")).toString()
-            .isEmpty());
+    // ArtNet 只需三个输入：域、通道、值。
+    QVERIFY(artnetKeys.contains(QStringLiteral("params.domain")));
+    QVERIFY(artnetKeys.contains(QStringLiteral("params.channel")));
+    QVERIFY(artnetKeys.contains(QStringLiteral("params.value")));
+    QVERIFY(!artnetKeys.contains(QStringLiteral("params.data")));
+    QVERIFY(!artnetKeys.contains(QStringLiteral("params.dataLength")));
 
     // 属性页：方法（协议）是下拉，且切换协议后输入项要跟着换。
     {
