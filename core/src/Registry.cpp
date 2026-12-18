@@ -95,10 +95,11 @@ ShowTypeDescriptor makeDescriptor(ShowTypeId id)
     d.eventFactory = []() -> std::unique_ptr<IEvent> { return std::make_unique<EventT>(); };
     QJsonObject schema;
     schema.insert(QStringLiteral("type"), d.id);
+    // 事件属性 schema 只放事件自身的属性：UI 接口属性（背景色、边框、字号等）
+    // 不进属性页，由各元素的可视属性单独维护。
     QStringList fields = { QStringLiteral("name"), QStringLiteral("color"),
                            QStringLiteral("timeMs"), QStringLiteral("targetPoint"),
                            QStringLiteral("action"), QStringLiteral("value") };
-    fields << uiPropertyFields();
     schema.insert(QStringLiteral("fields"), QJsonArray::fromStringList(fields));
     d.propertySchema = schema;
     d.queueUi = defaultQueueUi(d.id);

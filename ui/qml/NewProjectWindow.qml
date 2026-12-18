@@ -175,7 +175,7 @@ Window {
             border.color: "#E0E0E0"
             radius: 4
 
-            ProjectPropertyFields {
+            PropertyFields {
                 id: propertyFields
                 objectName: "newProjectPropertyFields"
                 anchors.fill: parent

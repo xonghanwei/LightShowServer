@@ -20,6 +20,23 @@
 
 namespace {
 
+/**
+ * 事件属性字段的中文名：事件类型的 schema 里只存字段名，
+ * 属性页按这张表显示；表里没有的字段直接显示原名。
+ */
+QString eventFieldLabel(const QString &key)
+{
+    static const QHash<QString, QString> labels = {
+        { QStringLiteral("name"), QStringLiteral("名称") },
+        { QStringLiteral("color"), QStringLiteral("颜色") },
+        { QStringLiteral("timeMs"), QStringLiteral("触发时间(毫秒)") },
+        { QStringLiteral("targetPoint"), QStringLiteral("目标点位") },
+        { QStringLiteral("action"), QStringLiteral("动作") },
+        { QStringLiteral("value"), QStringLiteral("数值") },
+    };
+    return labels.value(key, key);
+}
+
 QVariantMap eventPayloadFields(const ls::EventPayload &payload)
 {
     QVariantMap result;
@@ -1325,15 +1342,37 @@ bool UiViewModel::removeEvent(const QString &queueId, const QString &eventId)
     return true;
 }
 
-QStringList UiViewModel::eventFields(const QString &typeId) const
+QVariantList UiViewModel::eventFields(const QString &typeId) const
 {
+    // 事件属性页字段来自事件类型的属性 schema：
+    // 只列事件自身的属性，UI 接口属性不进属性页。
+    // 字段按 {key, label, type, options} 输出，属性页与项目属性页用同一套渲染。
     const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
-    QStringList fields;
+    QVariantList fields;
     const QJsonArray schemaFields = descriptor.propertySchema.value(QStringLiteral("fields")).toArray();
-    for (const QJsonValue &value : schemaFields)
-        fields.append(value.toString());
-    if (fields.isEmpty())
-        fields = { QStringLiteral("name"), QStringLiteral("color"), QStringLiteral("timeMs") };
+    for (const QJsonValue &value : schemaFields) {
+        const QString key = value.toString();
+        if (key.isEmpty())
+            continue;
+        QVariantMap field;
+        field.insert(QStringLiteral("key"), key);
+        field.insert(QStringLiteral("label"), eventFieldLabel(key));
+        field.insert(QStringLiteral("type"), QStringLiteral("text"));
+        field.insert(QStringLiteral("options"), QVariantList());
+        fields.append(field);
+    }
+    if (fields.isEmpty()) {
+        const QStringList fallback = { QStringLiteral("name"), QStringLiteral("color"),
+                                      QStringLiteral("timeMs") };
+        for (const QString &key : fallback) {
+            QVariantMap field;
+            field.insert(QStringLiteral("key"), key);
+            field.insert(QStringLiteral("label"), eventFieldLabel(key));
+            field.insert(QStringLiteral("type"), QStringLiteral("text"));
+            field.insert(QStringLiteral("options"), QVariantList());
+            fields.append(field);
+        }
+    }
     return fields;
 }
 

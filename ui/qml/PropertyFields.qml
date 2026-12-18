@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 /**
- * 项目属性字段：按当前项目的属性 schema 渲染字段与取值。
- * 项目属性页与新建项目窗口共用这一份渲染，字段增减时两处一起变。
+ * 属性字段：按属性 schema 渲染字段与取值。
+ * 项目属性页与事件属性页共用这一份渲染，字段增减时两处一起变。
  * repeaterName / fieldPrefix / choicePrefix 让不同窗口使用各自的 objectName，
  * 避免同一界面里出现重名对象。
  */

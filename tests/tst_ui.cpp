@@ -236,12 +236,28 @@ void TestUi::queueAndEventInteractions()
     QTest::mouseDClick(m_window, Qt::LeftButton, Qt::NoModifier, centerOf(eventItem));
     QTest::qWait(150);
 
-    QObject *propertiesDialog = findObject(QStringLiteral("propertiesDialog"));
-    QVERIFY(propertiesDialog != nullptr);
+    // 事件属性页：独立子窗口（有自己的标题栏，与项目属性页同一模式）。
+    auto *propertiesDialog = qobject_cast<QQuickWindow *>(
+        findObject(QStringLiteral("eventPropertiesWindow")));
+    QVERIFY2(propertiesDialog != nullptr, "缺少事件属性子窗口");
+    QVERIFY(propertiesDialog != m_window);
     QVERIFY(propertiesDialog->property("visible").toBool());
 
+    // 字段按事件类型的 schema 生成：只有事件自身的属性，不含 UI 接口属性。
+    const QVariantList fieldList = propertiesDialog->property("fields").toList();
+    QVERIFY(!fieldList.isEmpty());
+    for (const QVariant &entry : fieldList) {
+        const QString key = entry.toMap().value(QStringLiteral("key")).toString();
+        QVERIFY2(!key.startsWith(QStringLiteral("background"))
+                     && key != QStringLiteral("borderColor")
+                     && key != QStringLiteral("fontSize")
+                     && key != QStringLiteral("widthPx")
+                     && key != QStringLiteral("xPx"),
+                 qPrintable(QStringLiteral("事件属性页不该出现 UI 接口属性: %1").arg(key)));
+    }
+
     QObject *fieldsRepeater = propertiesDialog->findChild<QObject *>(
-        QStringLiteral("fieldsRepeater"));
+        QStringLiteral("eventFieldsRepeater"));
     QVERIFY(fieldsRepeater != nullptr);
     QObject *nameField = nullptr;
     for (int i = 0; i < fieldsRepeater->property("count").toInt(); ++i) {
@@ -250,7 +266,7 @@ void TestUi::queueAndEventInteractions()
                                   Q_ARG(int, i));
         if (!row)
             continue;
-        nameField = row->findChild<QObject *>(QStringLiteral("field-name"));
+        nameField = row->findChild<QObject *>(QStringLiteral("eventField-name"));
         if (nameField)
             break;
     }
@@ -2238,7 +2254,8 @@ void TestUi::queueEventContainerScrollAndZoom()
     QVERIFY(gear->isVisible());
     QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centerOf(gear));
     QTest::qWait(150);
-    QObject *props = findObject(QStringLiteral("propertiesDialog"));
+    auto *props = qobject_cast<QQuickWindow *>(
+        findObject(QStringLiteral("eventPropertiesWindow")));
     QVERIFY(props != nullptr);
     QVERIFY2(props->property("visible").toBool(), "齿轮没有打开事件属性窗口");
 
@@ -2247,7 +2264,12 @@ void TestUi::queueEventContainerScrollAndZoom()
         props->findChild<QObject *>(QStringLiteral("eventTriggerableCheck")));
     QVERIFY(triggerableCheck != nullptr);
     QVERIFY(triggerableCheck->property("checked").toBool());
-    QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centerOf(triggerableCheck));
+    // 事件属性页是独立窗口：点击要发到它自己身上，坐标按窗口内的位置算。
+    const QPoint triggerablePos = triggerableCheck->mapToItem(
+        props->contentItem(),
+        QPointF(triggerableCheck->width() / 2.0, triggerableCheck->height() / 2.0)).toPoint();
+    QTest::mouseClick(props, Qt::LeftButton, Qt::NoModifier, triggerablePos);
+    QTest::qWait(100);
     QVERIFY(QMetaObject::invokeMethod(props, "accept", Qt::DirectConnection));
     QTest::qWait(150);
     QCOMPARE(m_viewModel->eventProperty(firstQueueId, firstEventId,

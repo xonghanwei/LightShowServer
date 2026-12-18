@@ -81,10 +81,10 @@ QJsonObject componentPropertySchema(const QString &typeId)
 {
     QJsonObject schema;
     schema.insert(QStringLiteral("type"), typeId);
+    // 与内置类型一致：schema 只放事件自身的属性，不含 UI 接口属性。
     QStringList fields = { QStringLiteral("name"), QStringLiteral("color"),
                            QStringLiteral("timeMs"), QStringLiteral("targetPoint"),
                            QStringLiteral("action"), QStringLiteral("value") };
-    fields << uiPropertyFields();
     schema.insert(QStringLiteral("fields"), QJsonArray::fromStringList(fields));
     return schema;
 }

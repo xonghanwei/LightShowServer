@@ -12,7 +12,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     property var controller: null
-    property var propertiesDialog: null
+    property var eventPropertiesWindow: null
     property var queuePropertiesDialog: null
 
     // 时间轴卡片引用：事件轨道与它共享缩放比例和视口比例。
@@ -937,8 +937,8 @@ Rectangle {
                                                                     enabled: root.controller && !root.controller.running
                                                                     cursorShape: Qt.PointingHandCursor
                                                                     onClicked: function () {
-                                                                        if (root.propertiesDialog)
-                                                                            root.propertiesDialog.showFor(queueId,
+                                                                        if (root.eventPropertiesWindow)
+                                                                            root.eventPropertiesWindow.showFor(queueId,
                                                                                                           eventData.id,
                                                                                                           eventData.typeId)
                                                                     }
@@ -992,8 +992,8 @@ Rectangle {
                                                                 eventItem.startX = eventItem.x
                                                             }
                                                             onDoubleClicked: function () {
-                                                                if (root.propertiesDialog)
-                                                                    root.propertiesDialog.showFor(queueId,
+                                                                if (root.eventPropertiesWindow)
+                                                                    root.eventPropertiesWindow.showFor(queueId,
                                                                                                   eventData.id,
                                                                                                   eventData.typeId)
                                                             }

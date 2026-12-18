@@ -5,7 +5,7 @@ import QtQuick.Layouts
 /**
  * 项目属性页（独立子窗口）：新建项目与编辑项目共用。
  * 字段完全按当前项目的属性 schema 生成（controller.projectFields），
- * 不为每个属性单独构建 UI 接口属性；字段渲染由 ProjectPropertyFields 承担。
+ * 不为每个属性单独构建 UI 接口属性；字段渲染由 PropertyFields 承担。
  * 作为独立窗口打开，可单独拖动与切换，确定后项目卡片立刻刷新。
  */
 Window {
@@ -115,7 +115,7 @@ Window {
             color: "#E8E8E8"
         }
 
-        ProjectPropertyFields {
+        PropertyFields {
             id: propertyFields
             objectName: "projectPropertyFields"
             Layout.fillWidth: true

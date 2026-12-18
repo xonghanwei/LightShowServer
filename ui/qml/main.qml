@@ -253,14 +253,18 @@ ApplicationWindow {
                     controller: vm
                     // 事件轨道与时间轴卡片共享视口比例，位置滑块需双向联动。
                     timelineCard: timelineCard
-                    propertiesDialog: propsDialog
+                    eventPropertiesWindow: eventProps
                     queuePropertiesDialog: queuePropsWindow
                 }
             }
         }
     }
 
-    EventProperties { id: propsDialog; objectName: "propertiesDialog"; controller: vm }
+    EventProperties {
+        id: eventProps
+        controller: vm
+        hostGeometry: Qt.rect(window.x, window.y, window.width, window.height)
+    }
     ProjectProperties {
         id: projectProps
         objectName: "projectPropertiesWindow"
@@ -277,7 +281,7 @@ ApplicationWindow {
     QueuePropertiesDialog {
         id: queuePropsWindow
         controller: vm
-        eventPropertiesDialog: propsDialog
+        eventPropertiesDialog: eventProps
     }
     LogWindow { id: logWindow; objectName: "logWindow" }
     GatewayConfigDialog {
