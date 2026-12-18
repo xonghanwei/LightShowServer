@@ -89,6 +89,9 @@ public:
         ls::UiVisualSpec ui = ls::defaultEventUi(typeId);
         const AvPlaybackCard *card = cardOf(typeId);
         ui.name = card ? QString::fromUtf8(card->name) : typeId;
+        // 卡片 id 按 guid 配置：全局唯一，外部按它引用卡片；
+        // 事件实例 id 由它派生（av.g01.loadfile.1、.2…），跨项目也不会撞。
+        ui.id = typeId;
         ui.color = QColor(QStringLiteral("#4A90E2"));
         ui.background = QColor(QStringLiteral("#EAF2FB"));
         ui.borderColor = QColor(QStringLiteral("#2F6FBF"));

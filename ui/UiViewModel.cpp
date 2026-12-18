@@ -358,6 +358,9 @@ void UiViewModel::refreshPalette()
             continue;
         QVariantMap item;
         item.insert(QStringLiteral("typeId"), typeId);
+        // 卡片 id：插件按 guid 配置的规范 id（av.g01.loadfile 这类），
+        // 外部按这个 id 引用卡片不会与实例 id 混淆。
+        item.insert(QStringLiteral("cardId"), cardIdOf(typeId));
         item.insert(QStringLiteral("name"), descriptor.name);
         item.insert(QStringLiteral("color"), descriptor.color.name());
         item.insert(QStringLiteral("pluginId"), descriptor.pluginId);
@@ -1050,8 +1053,7 @@ bool UiViewModel::copyQueue(const QString &queueId)
         auto copy = ls::ShowTypeRegistry::instance().createEvent(event->typeId());
         if (!copy)
             continue;
-        const QString eventId = uniqueEventId();
-        m_eventCounter = eventId.mid(2).toInt();
+        const QString eventId = uniqueEventId(cardIdOf(event->typeId()));
         ls::UiVisualSpec eventUi = event->uiSnapshot();
         eventUi.id = eventId;
         copy->setUiSpec(eventUi);
@@ -1175,14 +1177,27 @@ QString UiViewModel::formatWallClock() const
     return formatTime(wallClockMs());
 }
 
-QString UiViewModel::uniqueEventId() const
+QString UiViewModel::cardIdOf(const QString &typeId) const
 {
-    int counter = m_eventCounter + 1;
-    QString id = QStringLiteral("e-%1").arg(counter);
+    // 卡片 id 由事件插件按 guid 配置（defaultEventUi 的 id 字段）；
+    // 内置类型没有单独配置，直接用类型 id。
+    const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
+    const QString cardId = descriptor.eventUi.id;
+    return cardId.isEmpty() ? typeId : cardId;
+}
+
+QString UiViewModel::uniqueEventId(const QString &cardId) const
+{
+    // 事件 id = 卡片 id + 序号：
+    // 卡片 id 由插件按 guid 配置（如 av.g01.loadfile），全局唯一，
+    // 所以不同项目里的同类事件也不会撞 id；同一张卡片的多个事件用序号区分。
+    const QString prefix = cardId.isEmpty() ? QStringLiteral("event") : cardId;
+    int counter = 1;
+    QString id = QStringLiteral("%1.%2").arg(prefix).arg(counter);
     for (ls::IQueue *queue : m_app.queues()) {
         while (queue && queue->findEvent(id)) {
             ++counter;
-            id = QStringLiteral("e-%1").arg(counter);
+            id = QStringLiteral("%1.%2").arg(prefix).arg(counter);
         }
     }
     return id;
@@ -1300,8 +1315,7 @@ bool UiViewModel::addEvent(const QString &queueId, const QString &typeId, double
         setError(QStringLiteral("事件类型未注册: ") + typeId);
         return false;
     }
-    const QString id = uniqueEventId();
-    m_eventCounter = id.mid(2).toInt();
+    const QString id = uniqueEventId(cardIdOf(typeId));
     ls::UiVisualSpec ui = ls::ShowTypeRegistry::instance().descriptor(typeId).eventUi;
     ui.id = id;
     ui.name = ui.name.isEmpty() ? typeId : ui.name;
@@ -1336,8 +1350,7 @@ bool UiViewModel::copyEvent(const QString &queueId, const QString &eventId)
         setError(QStringLiteral("事件类型未注册: ") + source->typeId());
         return false;
     }
-    const QString id = uniqueEventId();
-    m_eventCounter = id.mid(2).toInt();
+    const QString id = uniqueEventId(cardIdOf(source->typeId()));
     const QString name = source->name() + QStringLiteral(" 副本");
     ls::UiVisualSpec ui = source->uiSnapshot();
     ui.id = id;

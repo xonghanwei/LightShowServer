@@ -756,6 +756,34 @@ void TestViewModel::avPlaybackCardsInPalette()
     QVERIFY(vm.addEvent(queueId, avTypes.first(), 0));
     QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("events")).toList().size(), 1);
 
+    // 事件实例 id 按卡片 id（guid）派生：av.g01.loadfile.1，
+    // 跨项目也不会撞；同一张卡片的下一个事件序号递增。
+    const QVariantList events = vm.queues().first().toMap()
+                                    .value(QStringLiteral("events")).toList();
+    const QString eventId = events.first().toMap().value(QStringLiteral("id")).toString();
+    QVERIFY2(eventId.startsWith(avTypes.first() + QStringLiteral(".")), qPrintable(eventId));
+    QVERIFY(vm.addEvent(queueId, avTypes.first(), 0));
+    const QVariantList events2 = vm.queues().first().toMap()
+                                     .value(QStringLiteral("events")).toList();
+    QVERIFY(events2.first().toMap().value(QStringLiteral("id")).toString()
+            != events2.last().toMap().value(QStringLiteral("id")).toString());
+
+    // 调色板带卡片 id：插件按 guid 配置的规范 id。
+    for (const QVariant &entry : palette) {
+        const QVariantMap item = entry.toMap();
+        if (item.value(QStringLiteral("typeId")).toString() == avTypes.first())
+            QCOMPARE(item.value(QStringLiteral("cardId")).toString(), avTypes.first());
+    }
+
+    // 内置类型没有单独配置卡片 id：实例 id 用类型 id + 序号。
+    QVERIFY(vm.addQueue(QStringLiteral("light")));
+    const QString lightQueueId = vm.queues().last().toMap().value(QStringLiteral("id")).toString();
+    QVERIFY(vm.addEvent(lightQueueId, QStringLiteral("light"), 0));
+    const QString lightEventId = vm.queues().last().toMap()
+                                     .value(QStringLiteral("events")).toList().first().toMap()
+                                     .value(QStringLiteral("id")).toString();
+    QVERIFY2(lightEventId.startsWith(QStringLiteral("light.")), qPrintable(lightEventId));
+
     ls::EventPluginManager::instance().clear();
 }
 

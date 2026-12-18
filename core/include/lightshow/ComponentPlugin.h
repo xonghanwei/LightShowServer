@@ -31,6 +31,11 @@ public:
     virtual QString description() const = 0;
 
     virtual QStringList eventTypeIds() const = 0;
+    /**
+     * 事件类型的默认 UI 属性。
+     * 其中的 id 字段是**卡片 id**：插件按自己的 guid 规范配置（全局唯一），
+     * 事件实例 id 由它派生（卡片 id + 序号），外部按卡片 id 引用不会与实例 id 混淆。
+     */
     virtual UiVisualSpec defaultEventUi(const QString &typeId) const = 0;
 
     /** 事件分类标签：UI 按此把事件卡片分页；返回空时按插件名归类。 */

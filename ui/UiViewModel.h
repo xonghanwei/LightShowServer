@@ -199,7 +199,10 @@ private:
     void loadDefaultDirectory();
     QVariantMap eventToMap(ls::IEvent *event, double pixelsPerMinute) const;
     ls::IEvent *findEvent(const QString &queueId, const QString &eventId) const;
-    QString uniqueEventId() const;
+    /** 生成唯一事件 id：卡片 id（按 guid 配置）+ 序号，跨项目也不会撞。 */
+    QString uniqueEventId(const QString &cardId) const;
+    /** 事件卡片 id：插件按 guid 配置（defaultEventUi 的 id），没配置就用类型 id。 */
+    QString cardIdOf(const QString &typeId) const;
     QString uniqueQueueId() const;
     QString uniqueGatewayId(const QHash<QString, ls::GatewaySpec> &existing) const;
 
@@ -216,7 +219,6 @@ private:
     QElapsedTimer m_lastTimelineRefresh;
     QString m_currentProjectPath;   // 当前项目文件路径（打开/保存后更新）
     QString m_defaultDirectory;     // 配置文件里的默认项目保存目录
-    int m_eventCounter = 0;
     // 核心放最后声明 → 最先销毁：它析构时（停演等）仍会发信号，
     // 那时上面这些成员都还活着，回调不会碰到已释放的内存。
     ls::ShowApplication m_app;
