@@ -285,6 +285,33 @@ void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &type
         registry.registerMethod(typeId, spec);
     }
     {
+        // Modbus「写多个寄存器」(FC16)：所有类型都要能用 Modbus 协议。
+        // 插件类型自带同名方法（字段与取值约束更全），不覆盖。
+        if (!registry.contains(typeId, QStringLiteral("writeMultipleRegisters"))) {
+            QVariantMap p;
+            p.insert(QStringLiteral("slave"), pIntNamed(0, 247, QStringLiteral("从机地址"), false, QVariant()));
+            p.insert(QStringLiteral("function"), pIntNamed(0, 255, QStringLiteral("功能码"), false, 16));
+            p.insert(QStringLiteral("address"), pIntNamed(0, 65535, QStringLiteral("起始地址"), false, 1));
+            p.insert(QStringLiteral("value"), pIntNamed(0, 65535, QStringLiteral("寄存器数据"), false, 0));
+            EventMethodSpec spec;
+            spec.typeId = typeId;
+            spec.method = QStringLiteral("writeMultipleRegisters");
+            spec.displayName = QStringLiteral("写多个寄存器");
+            spec.withoutTriggerPoint = true;
+            spec.params = p;
+            PointBinding binding;
+            binding.pointName = QStringLiteral("av.cmd.a01");
+            binding.action = PointAction::Write;
+            binding.valueExpr = QStringLiteral("params.value");
+            binding.addressExpr = QStringLiteral("params.address");
+            binding.slaveExpr = QStringLiteral("params.slave");
+            binding.functionCodeExpr = QStringLiteral("params.function");
+            binding.blockWrite = true;
+            spec.bindings.append(binding);
+            registry.registerMethod(typeId, spec);
+        }
+    }
+    {
         QVariantMap p;
         // 数据数量与数据内容都留空：由事件卡片（属性页）填写。
         p.insert(QStringLiteral("byteCount"), pInt(0, 1500, false, QVariant()));

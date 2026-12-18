@@ -848,18 +848,17 @@ void TestCore::eventMethodSwitchOnly()
     QCOMPARE(mechanicalMethods.size(), qsizetype(200));
     QCOMPARE(mechanicalMethods.mid(0, 3),
              QStringList({QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("toggle")}));
-    // 第 4 格固定槽位被通用方法（rawHex）占用，不再是预留。
-    QVERIFY(!registry.isReservedSlot(QStringLiteral("mechanical"), 4));
-    QCOMPARE(registry.findBySlot(QStringLiteral("mechanical"), 4).method,
-             QStringLiteral("rawHex"));
+    // 固定槽位里放着通用方法（Modbus 写多个寄存器 / 通用十六进制），不再是预留。
+    const int rawSlot = registry.slotOf(QStringLiteral("mechanical"), QStringLiteral("rawHex"));
+    QVERIFY(rawSlot >= 1 && rawSlot <= ls::kFixedEventMethodSlots);
+    QVERIFY(!registry.isReservedSlot(QStringLiteral("mechanical"), rawSlot));
     QCOMPARE(waterMethods.size(), qsizetype(200));
     QCOMPARE(waterMethods.mid(0, 4),
              QStringList({QStringLiteral("pumpOn"), QStringLiteral("pumpOff"),
                           QStringLiteral("valveOpen"), QStringLiteral("valveClose")}));
-    // 第 5 格固定槽位被通用方法（rawHex）占用，不再是预留。
-    QVERIFY(!registry.isReservedSlot(QStringLiteral("water"), 5));
-    QCOMPARE(registry.findBySlot(QStringLiteral("water"), 5).method,
-             QStringLiteral("rawHex"));
+    const int waterRawSlot = registry.slotOf(QStringLiteral("water"), QStringLiteral("rawHex"));
+    QVERIFY(waterRawSlot >= 1 && waterRawSlot <= ls::kFixedEventMethodSlots);
+    QVERIFY(!registry.isReservedSlot(QStringLiteral("water"), waterRawSlot));
     QVERIFY(!registry.contains(QStringLiteral("mechanical"), QStringLiteral("moveTo")));
     QVERIFY(!registry.contains(QStringLiteral("water"), QStringLiteral("setFlow")));
 

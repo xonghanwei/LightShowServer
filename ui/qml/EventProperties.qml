@@ -167,9 +167,9 @@ Window {
      * 不重画的话，页面还停在旧协议的输入项上，改了协议等于没改。
      */
     function onFieldEdited(key, value) {
-        if (key !== "method" || !root.controller || !root.editable)
+        if (key !== "protocol" || !root.controller || !root.editable)
             return
-        root.controller.setEventProperties(root.queueId, root.eventId, ({ "method": value }))
+        root.controller.setEventProperties(root.queueId, root.eventId, ({ "protocol": value }))
         root.reloadFields()
     }
 

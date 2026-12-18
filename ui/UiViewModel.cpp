@@ -44,6 +44,14 @@ QString eventFieldLabel(const QString &key)
     return labels.value(key, key);
 }
 
+/** 内部方法名 → 协议：属性页显示用（Modbus / ArtNet / 通用）。 */
+QString protocolOfMethod(const QString &method)
+{
+    if (method == QStringLiteral("artnetDmx") || method == QStringLiteral("rawHex"))
+        return method;
+    return QStringLiteral("writeMultipleRegisters");   // Modbus：写多个寄存器
+}
+
 /** 协议字段按十六进制显示：固定字节数、补零、大写（Modbus 报文里就是十六进制）。 */
 QString hexTextOf(const QVariant &value, int bytes)
 {
@@ -1491,15 +1499,15 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
     if (event) {
         const ls::EventPayload payload = event->payload();
         if (!payload.method.isEmpty()) {
-            keys.append(QStringLiteral("method"));
+            // 使用者只关心用哪种协议（Modbus / ArtNet / 通用），不关心内部方法名。
+            keys.append(QStringLiteral("protocol"));
             // 方法参数（协议级配置，如 Modbus 起始地址、寄存器数据）：
             // 按方法表里的参数 schema 列出，值取自事件 payload 的参数。
             methodSpec = ls::EventMethodRegistry::instance().find(typeId, payload.method);
             for (auto it = methodSpec.params.cbegin(); it != methodSpec.params.cend(); ++it)
                 keys.append(QStringLiteral("params.%1").arg(it.key()));
         }
-        if (payload.methodSlot != 0)
-            keys.append(QStringLiteral("methodSlot"));
+        // 方法槽是内部细节（执行时按槽位定位方法），使用者不需要知道，不显示。
         if (payload.delayMs != 0)
             keys.append(QStringLiteral("delayMs"));
     }
@@ -1512,20 +1520,16 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
                                                             : QStringLiteral("text");
         QVariantList options;
         QString placeholder;
-        if (key == QStringLiteral("method")) {
-            // 方法（协议）用下拉选：列出该事件类型实际可用的方法（不含预留槽）。
+        if (key == QStringLiteral("protocol")) {
+            // 协议用下拉选：使用者选协议，不选内部方法名。
             // 选中后属性页按新协议的字段重画输入项。
             fieldType = QStringLiteral("choice");
-            const ls::EventMethodRegistry &registry = ls::EventMethodRegistry::instance();
-            for (const QString &method : registry.methods(typeId)) {
-                const int slot = registry.slotOf(typeId, method);
-                if (registry.isReservedSlot(typeId, slot))
-                    continue;
-                const ls::EventMethodSpec spec = registry.find(typeId, method);
-                options.append(QVariantMap {
-                    { QStringLiteral("value"), method },
-                    { QStringLiteral("label"), spec.displayName.isEmpty() ? method : spec.displayName } });
-            }
+            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("writeMultipleRegisters") },
+                                         { QStringLiteral("label"), QStringLiteral("Modbus（写多个寄存器）") } });
+            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("artnetDmx") },
+                                         { QStringLiteral("label"), QStringLiteral("ArtNet DMX") } });
+            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("rawHex") },
+                                         { QStringLiteral("label"), QStringLiteral("通用十六进制") } });
         }
         if (key.startsWith(QStringLiteral("params."))) {
             // 参数显示名与取值约束由方法定义给出（插件按协议写）：
@@ -1570,6 +1574,9 @@ QVariant UiViewModel::eventProperty(const QString &queueId, const QString &event
     if (field == QStringLiteral("timeMs")) return event->triggerTimeMs();
     if (field == QStringLiteral("enabled")) return event->enabled();
     if (field == QStringLiteral("triggerable")) return event->triggerable();
+    // 协议：内部方法名对外的叫法（使用者选协议，不看方法名）。
+    if (field == QStringLiteral("protocol"))
+        return protocolOfMethod(event->payload().method);
 
     const QVariantMap payload = eventPayloadFields(event->payload());
     if (payload.contains(field))
@@ -1641,7 +1648,8 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
         } else if (key == QStringLiteral("value")) {
             payload.value = value;
             payloadChanged = true;
-        } else if (key == QStringLiteral("method")) {
+        } else if (key == QStringLiteral("protocol")) {
+            // 协议 → 内部方法：使用者选协议，内部按协议定位方法与槽位。
             payload.method = value.toString();
             // 方法槽跟着方法走：执行时按槽位找方法，槽位不改会跑成旧方法。
             payload.methodSlot = ls::EventMethodRegistry::instance()

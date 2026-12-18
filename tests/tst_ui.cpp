@@ -3267,7 +3267,11 @@ void TestUi::avPlaybackEventProperties()
     QStringList keys;
     for (const QVariant &entry : fields)
         keys.append(entry.toMap().value(QStringLiteral("key")).toString());
-    QVERIFY(keys.contains(QStringLiteral("method")));
+    // 使用者选的是协议，不是内部方法名。
+    QVERIFY(keys.contains(QStringLiteral("protocol")));
+    QVERIFY(!keys.contains(QStringLiteral("method")));
+    // 方法槽是内部细节，不给使用者看。
+    QVERIFY(!keys.contains(QStringLiteral("methodSlot")));
     QVERIFY2(keys.contains(QStringLiteral("params.address")), qPrintable(keys.join(QLatin1Char(','))));
     QVERIFY(keys.contains(QStringLiteral("params.value")));
 
@@ -3366,7 +3370,7 @@ void TestUi::avPlaybackEventProperties()
 
     // 通用方法：数据数量与数据内容都留空，由事件卡片（属性页）填。
     QVariantMap methodChange;
-    methodChange.insert(QStringLiteral("method"), QStringLiteral("rawHex"));
+    methodChange.insert(QStringLiteral("protocol"), QStringLiteral("rawHex"));
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
     const QVariantList rawFields = m_viewModel->eventFields(queueId, eventId);
     QStringList rawKeys;
@@ -3383,7 +3387,7 @@ void TestUi::avPlaybackEventProperties()
                                                        QStringLiteral("rawHex")));
 
     // ArtNet 方法：报文按 ArtDMX 组织，数据数量与数据内容同样留空。
-    methodChange.insert(QStringLiteral("method"), QStringLiteral("artnetDmx"));
+    methodChange.insert(QStringLiteral("protocol"), QStringLiteral("artnetDmx"));
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
     const QVariantList artnetFields = m_viewModel->eventFields(queueId, eventId);
     QStringList artnetKeys;
@@ -3403,7 +3407,7 @@ void TestUi::avPlaybackEventProperties()
         QStringList methodOptions;
         for (const QVariant &entry : m_viewModel->eventFields(queueId, eventId)) {
             const QVariantMap item = entry.toMap();
-            if (item.value(QStringLiteral("key")).toString() != QStringLiteral("method"))
+            if (item.value(QStringLiteral("key")).toString() != QStringLiteral("protocol"))
                 continue;
             methodIsChoice = item.value(QStringLiteral("type")).toString() == QStringLiteral("choice");
             for (const QVariant &option : item.value(QStringLiteral("options")).toList())
@@ -3436,10 +3440,10 @@ void TestUi::avPlaybackEventProperties()
             }
             return false;
         };
-        QVERIFY(hasField(QStringLiteral("method"), QStringLiteral("choice")));
+        QVERIFY(hasField(QStringLiteral("protocol"), QStringLiteral("choice")));
 
         // 真实路径：属性页里改「方法」→ 立刻写回并按新协议重画输入项。
-        QVariant methodKey = QStringLiteral("method");
+        QVariant methodKey = QStringLiteral("protocol");
         QVariant methodValue = QStringLiteral("rawHex");
         QVERIFY(QMetaObject::invokeMethod(props, "onFieldEdited",
                                            Q_ARG(QVariant, methodKey),
