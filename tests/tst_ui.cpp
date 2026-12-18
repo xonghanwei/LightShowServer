@@ -189,10 +189,17 @@ void TestUi::queueAndEventInteractions()
 
     QObject *combo = findObject(QStringLiteral("queueTypeCombo"));
     QVERIFY(combo != nullptr);
-    const QVariantList palette = m_viewModel->palette();
+    // 新增队列下拉只列队列类型：事件类型（插件的音视频卡片等）不能出现在里面。
+    const QVariantList queueTypes = m_viewModel->queueTypeOptions();
+    QVERIFY(!queueTypes.isEmpty());
+    for (const QVariant &entry : queueTypes) {
+        const QString typeId = entry.toMap().value(QStringLiteral("typeId")).toString();
+        QVERIFY2(!typeId.startsWith(QStringLiteral("av.cmd.")),
+                 qPrintable(QStringLiteral("事件类型混进了队列类型列表: %1").arg(typeId)));
+    }
     int lightIndex = -1;
-    for (int i = 0; i < palette.size(); ++i) {
-        if (palette.at(i).toMap().value(QStringLiteral("typeId")).toString()
+    for (int i = 0; i < queueTypes.size(); ++i) {
+        if (queueTypes.at(i).toMap().value(QStringLiteral("typeId")).toString()
             == QStringLiteral("light")) {
             lightIndex = i;
             break;
@@ -202,7 +209,7 @@ void TestUi::queueAndEventInteractions()
     QVERIFY(combo->setProperty("currentIndex", lightIndex));
     QTest::qWait(50);
     // 新增队列下拉框显示中文类型名，而不是内部 typeId。
-    const QString lightName = palette.at(lightIndex).toMap()
+    const QString lightName = queueTypes.at(lightIndex).toMap()
                                   .value(QStringLiteral("name")).toString();
     QVERIFY2(!lightName.isEmpty(), "类型缺少中文显示名");
     QCOMPARE(combo->property("currentText").toString(), lightName);

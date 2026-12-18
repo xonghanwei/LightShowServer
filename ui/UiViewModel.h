@@ -156,6 +156,8 @@ public:
     Q_INVOKABLE bool setEventProtocol(const QString &protocol);
     /** 自动保存当前项目：改动后延时自动存，程序关闭前也存一次。 */
     Q_INVOKABLE bool autoSaveProject();
+    /** 可用的队列类型：类型注册表里能建队列的类型（事件类型不在其中）。 */
+    Q_INVOKABLE QVariantList queueTypeOptions() const;
     /** 队列内的事件列表（供队列属性窗口展示）。 */
     Q_INVOKABLE QVariantList queueEvents(const QString &queueId) const;
     /** 复制队列（含事件），副本追加到末尾，名称加“副本”。 */

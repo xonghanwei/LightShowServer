@@ -416,21 +416,9 @@ Rectangle {
                     objectName: "queueTypeCombo"
                     width: 150
                     textRole: "name"
-                    model: root.controller ? queueTypes() : []
                     // 下拉框显示中文类型名，内部仍保留 typeId 供新增队列使用。
-                    function queueTypes() {
-                        if (!root.controller)
-                            return []
-                        const result = []
-                        const palette = root.controller.palette
-                        for (let i = 0; i < palette.length; ++i) {
-                            const entry = palette[i]
-                            const name = entry.name && entry.name !== ""
-                                         ? entry.name : entry.typeId
-                            result.push({ name: name, typeId: entry.typeId })
-                        }
-                        return result
-                    }
+                    // 数据取「可用的队列类型」，不是事件卡片库（那是事件类型）。
+                    model: root.controller ? root.controller.queueTypeOptions() : []
                     Component.onCompleted: {
                         if (queueTypeCombo.count > 0)
                             currentIndex = 0

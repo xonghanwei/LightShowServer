@@ -152,9 +152,13 @@ ApplicationWindow {
                 text: qsTr("新增队列")
                 enabled: vm && !vm.running
                 onTriggered: function () {
-                    if (!vm || vm.palette.length === 0)
+                    if (!vm)
                         return
-                    vm.addQueue(vm.palette[0].typeId)
+                    // 新增的是队列：取可用的队列类型，不是事件类型。
+                    const options = vm.queueTypeOptions()
+                    if (options.length === 0)
+                        return
+                    vm.addQueue(options[0].typeId)
                 }
             }
         }

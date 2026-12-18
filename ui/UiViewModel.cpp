@@ -650,6 +650,48 @@ bool UiViewModel::autoSaveProject()
     return true;
 }
 
+QVariantList UiViewModel::queueTypeOptions() const
+{
+    // 只有能建队列的类型才算队列类型：事件类型（插件的音视频卡片等）不在其中。
+    // 顺序固定：内置类型按枚举顺序在前，插件提供的类型按名称在后。
+    const ls::ShowTypeRegistry &registry = ls::ShowTypeRegistry::instance();
+    QStringList pluginTypes;
+    QVariantList options;
+    for (int i = 0; i <= static_cast<int>(ls::ShowTypeId::Custom); ++i) {
+        const ls::ShowTypeId id = static_cast<ls::ShowTypeId>(i);
+        const QString typeId = ls::showTypeIdToString(id);
+        const ls::ShowTypeDescriptor descriptor = registry.descriptor(typeId);
+        if (!descriptor.queueFactory)
+            continue;
+        options.append(QVariantMap {
+            { QStringLiteral("typeId"), typeId },
+            { QStringLiteral("name"), descriptor.name.isEmpty() ? typeId : descriptor.name } });
+    }
+    for (const QString &typeId : registry.typeIds()) {
+        const ls::ShowTypeDescriptor descriptor = registry.descriptor(typeId);
+        if (!descriptor.queueFactory)
+            continue;
+        if (options.size() > 0) {
+            bool builtin = false;
+            for (const QVariant &entry : options) {
+                if (entry.toMap().value(QStringLiteral("typeId")).toString() == typeId)
+                    builtin = true;
+            }
+            if (builtin)
+                continue;
+        }
+        pluginTypes.append(typeId);
+    }
+    pluginTypes.sort();
+    for (const QString &typeId : pluginTypes) {
+        const ls::ShowTypeDescriptor descriptor = registry.descriptor(typeId);
+        options.append(QVariantMap {
+            { QStringLiteral("typeId"), typeId },
+            { QStringLiteral("name"), descriptor.name.isEmpty() ? typeId : descriptor.name } });
+    }
+    return options;
+}
+
 QVariantMap UiViewModel::listDirectory(const QString &path) const
 {
     QVariantMap result;
