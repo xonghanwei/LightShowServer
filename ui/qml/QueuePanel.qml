@@ -128,12 +128,14 @@ Rectangle {
     // 左侧信息面板宽度：卡片左边距 8 + 面板 142 = 150，与时间轴刻度区（150px）对齐，
     // 保证队列轨道与时间轴刻度使用同一横向原点。
     readonly property int leftPanelWidth: 142
-    // 队列卡片左右边距：卡片宽度比列表窄这么多。
+    // 队列卡片左边距：卡片左侧留出的空白。
     readonly property int cardMargin: 8
-    // 事件轨道可视宽度：列表宽度减去卡片边距与左侧信息面板。
+    // 事件轨道可视宽度：列表宽度减去卡片左边距与左侧信息面板。
+    // 与时间轴刻度区等宽（时间轴左侧留了 150px 刻度栏，队列侧也是 8 + 142）：
+    // 两边看的是同一段时间，事件才与刻度对齐，两个滑块才对得上。
     // 缺了这个值，轨道内容宽度会算成 NaN，事件位置与滑块比例都会乱。
     readonly property real eventViewportWidth: Math.max(1,
-        flick.width - root.cardMargin * 2 - root.leftPanelWidth)
+        flick.width - root.cardMargin - root.leftPanelWidth)
     // 队列自定义轨道宽度：队列数据里没有自定义宽度时用默认值 240px。
     readonly property real maxQueueTrackWidth: {
         let max = 240
@@ -170,16 +172,15 @@ Rectangle {
     readonly property real eventHeight: Math.min(root.baseEventHeight * root.zoomScale,
                                                  root.maxEventHeight)
     // 轨道内容宽度取时间轴同一缩放下的内容宽度与队列自定义宽度中较大者。
+    // 时间轴缩放变了，内容宽度跟着变，两个滑块的量程始终同步。
     readonly property real trackContentWidth: Math.max(root.eventViewportWidth,
         root.controller ? root.controller.timeline.contentWidthPx : 0,
         root.maxQueueTrackWidth)
     readonly property real maxTrackScroll: Math.max(0, root.trackContentWidth - root.eventViewportWidth)
 
     // 队列底部滑块与时间轴的滑动条共用一把尺子：
-    // 滑动范围都按时间轴的可滚动范围算，两个滑块的位置与宽度才会完全一致，
-    // 拖到最右时两边同时到头。
-    readonly property real timelineScrollRange: root.timelineCard
-        ? Math.max(1, root.timelineCard.maxContentX - root.timelineCard.minContentX) : 1
+    // 两边都用「可视窗口占全部内容的比例」表示位置与手柄宽度，
+    // 缩放一致时比例就是同一把尺子，拖到最右两边同时到头。
     readonly property real timelineVisibleRatio: root.timelineCard
         ? Math.max(0.02, Math.min(1, root.timelineCard.viewportSpanMs
                                   / Math.max(1, root.timelineCard.contentSpanMs))) : 1
@@ -187,6 +188,10 @@ Rectangle {
     // 所有队列卡片共享同一个事件轨道视口位置。
     property real trackX: 0
     property bool linkingTrack: false
+
+    // 事件轨道视口在轨道全部内容里的位置（0 = 最左，1 = 最右）。
+    readonly property real trackRatio: root.maxTrackScroll > 0
+        ? Math.max(0, Math.min(1, root.trackX / root.maxTrackScroll)) : 0
 
     function setTrackX(value, syncTimeline) {
         const next = Math.max(0, Math.min(root.maxTrackScroll, value))
@@ -196,12 +201,14 @@ Rectangle {
             root.applyTrackToTimeline()
     }
 
-    // 队列滑块 → 时间轴：按像素偏移联动（两套坐标都是绝对时刻，偏移量可直接对齐）。
+    // 队列滑块 → 时间轴：按同一比例联动。
+    // 两边都是「可视窗口在全部内容里的位置」，比例相同即同一把尺子，
+    // 拖到最右时两个滑块同时到头。
     function applyTrackToTimeline() {
         if (!root.timelineCard || root.linkingTrack)
             return
         root.linkingTrack = true
-        root.timelineCard.scrollViewportToOffsetPx(root.trackX)
+        root.timelineCard.scrollViewportToRatio(root.trackRatio)
         root.linkingTrack = false
     }
 
@@ -210,7 +217,7 @@ Rectangle {
         if (!root.timelineCard || root.linkingTrack)
             return
         root.linkingTrack = true
-        root.setTrackX(root.timelineCard.viewportOffsetPx, false)
+        root.setTrackX(root.timelineCard.viewportRatio * root.maxTrackScroll, false)
         root.linkingTrack = false
     }
 
@@ -454,605 +461,614 @@ Rectangle {
                 Layout.fillHeight: true
                 spacing: 0
 
-                Flickable {
-                    id: flick
-                    objectName: "queueFlick"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    // 整行队列卡片只做纵向滚动；横向滚动交给每张卡片的事件轨道。
-                    contentWidth: flick.width
-                    contentHeight: column.implicitHeight + 8
-                    boundsBehavior: Flickable.StopAtBounds
-                    // 明确禁止整行卡片横向拖动；横向交互只发生在事件轨道内部。
-                    flickableDirection: Flickable.VerticalFlick
+            // 列表与垂直滚动条叠放在这一层：滚动条不占布局宽度，
+            // 队列事件轨道的视口才能与时间轴刻度区等宽，两个滑块才对得上。
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
 
-                    ColumnLayout {
-                        id: column
-                        width: Math.max(1, flick.width - 8)
-                        spacing: 8
+                    Flickable {
+                        id: flick
+                        objectName: "queueFlick"
+                        anchors.fill: parent
+                        clip: true
+                        // 整行队列卡片只做纵向滚动；横向滚动交给每张卡片的事件轨道。
+                        contentWidth: flick.width
+                        contentHeight: column.implicitHeight + 8
+                        boundsBehavior: Flickable.StopAtBounds
+                        // 明确禁止整行卡片横向拖动；横向交互只发生在事件轨道内部。
+                        flickableDirection: Flickable.VerticalFlick
 
-                        Repeater {
-                            id: queuesRepeater
-                            objectName: "queuesRepeater"
-                            model: root.controller ? root.controller.queues : []
-                            delegate: Rectangle {
-                                id: queueCard
-                                objectName: "queueCard-" + modelData.id
-                                property var queueData: modelData
-                                property string queueId: queueData.id
-                                property string queueName: queueData.name
-                                readonly property bool selected: root.selectedQueueId === queueId
+                        ColumnLayout {
+                            id: column
+                            // 与列表等宽：队列卡片铺到面板右边缘，
+                            // 事件轨道的可视宽度才能与时间轴刻度区一致。
+                            width: Math.max(1, flick.width)
+                            spacing: 8
 
-                                // 卡片铺满面板宽度，事件轨道的横向内容另由底部滑块滚动。
-                                Layout.preferredWidth: Math.max(root.leftPanelWidth + 120,
-                                                                column.width - 16)
-                                Layout.maximumWidth: Math.max(root.leftPanelWidth + 120,
-                                                              column.width - 16)
-                                Layout.preferredHeight: root.cardHeight
-                                Layout.leftMargin: 8
-                                Layout.rightMargin: 8
-                                Layout.topMargin: 4
-                                height: root.cardHeight
-                                color: "#FFFFFF"
-                                border.width: selected ? 2 : 1
-                                border.color: selected ? queueData.color
-                                            : (root.hoverQueueId === queueId ? "#90CAF9" : "#D6D6D6")
-                                radius: 4
-                                opacity: queueData.enabled ? 1.0 : 0.6
+                            Repeater {
+                                id: queuesRepeater
+                                objectName: "queuesRepeater"
+                                model: root.controller ? root.controller.queues : []
+                                delegate: Rectangle {
+                                    id: queueCard
+                                    objectName: "queueCard-" + modelData.id
+                                    property var queueData: modelData
+                                    property string queueId: queueData.id
+                                    property string queueName: queueData.name
+                                    readonly property bool selected: root.selectedQueueId === queueId
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
+                                    // 卡片铺满面板宽度，事件轨道的横向内容另由底部滑块滚动。
+                                    // 右侧不留空：轨道视口要与时间轴刻度区等宽，两边才对得上。
+                                    Layout.preferredWidth: Math.max(root.leftPanelWidth + 120,
+                                                                    column.width - 8)
+                                    Layout.maximumWidth: Math.max(root.leftPanelWidth + 120,
+                                                                  column.width - 8)
+                                    Layout.preferredHeight: root.cardHeight
+                                    Layout.leftMargin: 8
+                                    Layout.rightMargin: 0
+                                    Layout.topMargin: 4
+                                    height: root.cardHeight
+                                    color: "#FFFFFF"
+                                    border.width: selected ? 2 : 1
+                                    border.color: selected ? queueData.color
+                                                : (root.hoverQueueId === queueId ? "#90CAF9" : "#D6D6D6")
+                                    radius: 4
+                                    opacity: queueData.enabled ? 1.0 : 0.6
 
-                                    // 左侧：上层队列名称，下层工具图标
-                                    Rectangle {
-                                        id: leftPanel
-                                        objectName: "queueLeftPanel-" + queueId
-                                        Layout.preferredWidth: root.leftPanelWidth
-                                        Layout.minimumWidth: root.leftPanelWidth
-                                        Layout.maximumWidth: root.leftPanelWidth
-                                        Layout.fillHeight: true
-                                        color: "#F5F7F9"
-                                        radius: 4
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
 
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            onClicked: root.selectQueue(queueId)
-                                        }
-
-                                        // 颜色条：整列贯通，标识队列颜色
+                                        // 左侧：上层队列名称，下层工具图标
                                         Rectangle {
-                                            objectName: "queueColorBar-" + queueId
-                                            anchors.left: parent.left
-                                            anchors.top: parent.top
-                                            anchors.bottom: parent.bottom
-                                            anchors.margins: 4
-                                            width: 6
-                                            color: queueData.color
-                                            radius: 2
-                                        }
-
-                                        ColumnLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 14
-                                            anchors.rightMargin: 6
-                                            anchors.topMargin: 8
-                                            anchors.bottomMargin: 8
-                                            spacing: 4
-
-                                            // 上层：队列名称（改名在队列属性窗口中进行）
-                                            Text {
-                                                objectName: "queueNameLabel-" + queueId
-                                                text: queueCard.queueName !== ""
-                                                      ? queueCard.queueName : qsTr("未命名队列")
-                                                color: "#222222"
-                                                font.bold: true
-                                                font.pixelSize: 12
-                                                elide: Text.ElideRight
-                                                verticalAlignment: Text.AlignVCenter
-                                                Layout.fillWidth: true
-                                                Layout.fillHeight: true
-                                            }
-
-                                            // 下层：工具图标（后续可在此追加图标，如使能图标）
-                                            RowLayout {
-                                                objectName: "queueToolRow-" + queueId
-                                                Layout.fillWidth: true
-                                                spacing: 4
-
-                                                // 齿轮：打开队列属性设置窗口
-                                                Item {
-                                                    objectName: "queueSettingsButton-" + queueId
-                                                    width: 20
-                                                    height: 20
-                                                    // 演出运行中禁止修改队列属性：整个按钮连同图标一起置灰。
-                                                    enabled: root.controller && !root.controller.running
-                                                    opacity: enabled ? 1.0 : 0.4
-
-                                                    Canvas {
-                                                        id: gearIcon
-                                                        anchors.centerIn: parent
-                                                        width: 13
-                                                        height: 13
-                                                        onPaint: {
-                                                            const ctx = getContext("2d")
-                                                            ctx.reset()
-                                                            const cx = width / 2
-                                                            const cy = height / 2
-                                                            const teeth = 8
-                                                            ctx.beginPath()
-                                                            for (let i = 0; i < teeth * 2; ++i) {
-                                                                const r = (i % 2 === 0) ? width * 0.5 : width * 0.34
-                                                                const a = Math.PI * i / teeth - Math.PI / 2
-                                                                const x = cx + Math.cos(a) * r
-                                                                const y = cy + Math.sin(a) * r
-                                                                if (i === 0)
-                                                                    ctx.moveTo(x, y)
-                                                                else
-                                                                    ctx.lineTo(x, y)
-                                                            }
-                                                            ctx.closePath()
-                                                            ctx.fillStyle = "#5C6BC0"
-                                                            ctx.fill()
-                                                            ctx.globalCompositeOperation = "destination-out"
-                                                            ctx.beginPath()
-                                                            ctx.arc(cx, cy, width * 0.18, 0, Math.PI * 2)
-                                                            ctx.fill()
-                                                            ctx.globalCompositeOperation = "source-over"
-                                                        }
-                                                    }
-
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: function () {
-                                                            if (root.queuePropertiesDialog)
-                                                                root.queuePropertiesDialog.openFor(queueId)
-                                                        }
-                                                    }
-                                                }
-
-                                                // 复制：复制本队列并追加到末尾
-                                                Item {
-                                                    objectName: "queueCopyButton-" + queueId
-                                                    width: 20
-                                                    height: 20
-
-                                                    Canvas {
-                                                        id: copyIcon
-                                                        anchors.centerIn: parent
-                                                        width: 13
-                                                        height: 13
-                                                        onPaint: {
-                                                            const ctx = getContext("2d")
-                                                            ctx.reset()
-                                                            ctx.strokeStyle = "#5C6BC0"
-                                                            ctx.lineWidth = 1.4
-                                                            // 后层方框
-                                                            ctx.strokeRect(1.5, 1.5, width - 5, height - 5)
-                                                            // 前层方框
-                                                            ctx.strokeRect(4, 4, width - 5, height - 5)
-                                                        }
-                                                    }
-
-                                                    MouseArea {
-                                                        anchors.fill: parent
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        enabled: root.controller && !root.controller.running
-                                                        onClicked: function () {
-                                                            if (root.controller)
-                                                                root.controller.copyQueue(queueId)
-                                                        }
-                                                    }
-                                                }
-
-                                                Item { Layout.fillWidth: true }
-                                            }
-                                        }
-                                    }
-
-                                    // 右侧：事件轨道容器（可拖入事件卡片），宽度即"轨道宽度"
-                                    Rectangle {
-                                        id: trackCard
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        color: "#FAFAFA"
-                                        border.color: "#EEEEEE"
-                                        radius: 4
-                                        clip: true
-
-                                        // 事件容器上方的标签栏：选中队列时整条填充蓝色。
-                                        Rectangle {
-                                            id: trackHeader
-                                            objectName: "queueSelectionTab-" + queueId
-                                            anchors.top: parent.top
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            height: root.trackHeaderHeight
-                                            color: queueCard.selected ? queueData.color : "#F0F2F5"
+                                            id: leftPanel
+                                            objectName: "queueLeftPanel-" + queueId
+                                            Layout.preferredWidth: root.leftPanelWidth
+                                            Layout.minimumWidth: root.leftPanelWidth
+                                            Layout.maximumWidth: root.leftPanelWidth
+                                            Layout.fillHeight: true
+                                            color: "#F5F7F9"
                                             radius: 4
 
-                                            // 整条标签栏都可拖动排序；未拖动则按点击选中队列。
                                             MouseArea {
-                                                id: headerDragArea
-                                                objectName: "queueDragArea-" + queueId
                                                 anchors.fill: parent
-                                                cursorShape: Qt.SizeVerCursor
-                                                preventStealing: true
-                                                onPressed: function (mouse) {
-                                                    mouse.accepted = true
-                                                    root.beginDrag(queueId)
-                                                }
-                                                onPositionChanged: function (mouse) {
-                                                    if (pressed) {
-                                                        mouse.accepted = true
-                                                        root.updateDrag(headerDragArea.mapToGlobal(mouse.x,
-                                                                                                  mouse.y).y)
-                                                    }
-                                                }
-                                                onReleased: {
-                                                    const moved = root.dropTargetIndex !== root.dragOriginalIndex
-                                                    root.endDrag()
-                                                    if (!moved)
-                                                        root.selectQueue(queueId)
-                                                }
-                                                onCanceled: root.endDrag()
+                                                onClicked: root.selectQueue(queueId)
                                             }
 
-                                            RowLayout {
+                                            // 颜色条：整列贯通，标识队列颜色
+                                            Rectangle {
+                                                objectName: "queueColorBar-" + queueId
+                                                anchors.left: parent.left
+                                                anchors.top: parent.top
+                                                anchors.bottom: parent.bottom
+                                                anchors.margins: 4
+                                                width: 6
+                                                color: queueData.color
+                                                radius: 2
+                                            }
+
+                                            ColumnLayout {
                                                 anchors.fill: parent
-                                                anchors.leftMargin: 4
-                                                anchors.rightMargin: 4
+                                                anchors.leftMargin: 14
+                                                anchors.rightMargin: 6
+                                                anchors.topMargin: 8
+                                                anchors.bottomMargin: 8
                                                 spacing: 4
 
-                                                // 拖动排序手柄（自绘，避免字体缺字）
-                                                Rectangle {
-                                                    id: grip
-                                                    objectName: "queueDragHandle-" + queueId
-                                                    width: 20
-                                                    height: 18
-                                                    color: root.draggingQueueId === queueId ? "#DCEBFB" : "transparent"
-                                                    radius: 3
-
-                                                    Column {
-                                                        anchors.centerIn: parent
-                                                        spacing: 2
-                                                        Repeater {
-                                                            model: 3
-                                                            delegate: Rectangle {
-                                                                width: 12
-                                                                height: 2
-                                                                radius: 1
-                                                                color: queueCard.selected ? "#FFFFFF" : "#9E9E9E"
-                                                            }
-                                                        }
-                                                    }
-
-                                                }
-
+                                                // 上层：队列名称（改名在队列属性窗口中进行）
                                                 Text {
-                                                    objectName: "queueSelectionTabLabel-" + queueId
+                                                    objectName: "queueNameLabel-" + queueId
                                                     text: queueCard.queueName !== ""
                                                           ? queueCard.queueName : qsTr("未命名队列")
-                                                    color: queueCard.selected ? "#FFFFFF" : "#555555"
-                                                    font.pixelSize: 11
+                                                    color: "#222222"
+                                                    font.bold: true
+                                                    font.pixelSize: 12
                                                     elide: Text.ElideRight
                                                     verticalAlignment: Text.AlignVCenter
                                                     Layout.fillWidth: true
-                                                }
-                                            }
-                                        }
-
-                                        // 事件轨道：只有这一层内容横向滚动，左侧队列信息保持不动。
-                                        Flickable {
-                                            id: trackFlick
-                                            objectName: "queueEventFlick-" + queueId
-                                            anchors.top: trackHeader.bottom
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            clip: true
-                                            contentWidth: root.trackContentWidth
-                                            contentHeight: height
-                                            flickableDirection: Flickable.HorizontalFlick
-                                            boundsBehavior: Flickable.StopAtBounds
-                                            interactive: root.controller && !root.controller.running
-
-                                            // 事件更新会重建队列委托；新 Flickable 默认从 0 开始，
-                                            // 必须主动对齐共享视口，避免拖动事件后轨道位置跳回起点。
-                                            Component.onCompleted: {
-                                                if (Math.abs(trackFlick.contentX - root.trackX) > 0.5)
-                                                    trackFlick.contentX = root.trackX
-                                            }
-
-                                            // 所有队列卡片共享同一视口位置。
-                                            Connections {
-                                                target: root
-                                                function onTrackXChanged() {
-                                                    if (Math.abs(trackFlick.contentX - root.trackX) > 0.5)
-                                                        trackFlick.contentX = root.trackX
-                                                }
-                                                function onTrackContentWidthChanged() {
-                                                    if (trackFlick.contentX > root.maxTrackScroll)
-                                                        trackFlick.contentX = root.maxTrackScroll
-                                                }
-                                            }
-
-                                            onContentXChanged: {
-                                                if (Math.abs(root.trackX - trackFlick.contentX) > 0.5)
-                                                    root.setTrackX(trackFlick.contentX, true)
-                                            }
-
-                                            Item {
-                                                id: trackContent
-                                                width: root.trackContentWidth
-                                                height: parent.height
-
-                                                // 空白处点击选中队列；不吞掉按下事件，保留轨道横向拖动。
-                                                MouseArea {
-                                                    anchors.fill: parent
-                                                    propagateComposedEvents: true
-                                                    onPressed: function (mouse) {
-                                                        root.selectQueue(queueId)
-                                                        mouse.accepted = false
-                                                    }
+                                                    Layout.fillHeight: true
                                                 }
 
-                                                DropArea {
-                                                    id: dropArea
-                                                    anchors.fill: parent
-                                                    keys: ["eventType"]
-                                                    onEntered: function (drag) {
-                                                        drag.accepted = root.controller
-                                                            && root.controller.canAddEvent(queueId,
-                                                                                           drag.getDataAsString("eventType"))
-                                                    }
-                                                    onDropped: function (drag) {
-                                                        if (!root.controller)
-                                                            return
-                                                        const ppm = root.controller.timeline.pixelsPerMinute
-                                                        if (ppm <= 0)
-                                                            return
-                                                        // 轨道与时间轴同一套绝对坐标，拖放位置换算成相对演出起点的毫秒码。
-                                                        const maxMs = Math.max(0,
-                                                            (root.trackContentWidth - root.eventWidth)
-                                                            / ppm * 60000)
-                                                        const absoluteMs = root.constrainAbsoluteMs(
-                                                            Math.min(maxMs,
-                                                                     Math.max(0, drag.x / ppm * 60000)))
-                                                        const ms = root.absoluteToRelativeMs(absoluteMs)
-                                                        root.controller.addEvent(queueId,
-                                                                                 drag.getDataAsString("eventType"), ms)
-                                                    }
-                                                }
+                                                // 下层：工具图标（后续可在此追加图标，如使能图标）
+                                                RowLayout {
+                                                    objectName: "queueToolRow-" + queueId
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
 
-                                                Repeater {
-                                                    objectName: "eventsRepeater-" + queueId
-                                                    model: queueData.events
-                                                    delegate: Rectangle {
-                                                        id: eventItem
-                                                        objectName: "eventItem-" + modelData.id
-                                                        property var eventData: modelData
-                                                        property real startX: 0
-                                                        readonly property bool selected: root.selectedEventId === eventData.id
-                                                        // 已触发、时刻已过去、超出表演区间或未使能的事件统一灰显；选中态仍优先显示蓝框。
-                                                        readonly property bool dimmed: !eventData.enabled
-                                                                                      || eventData.triggered === true
-                                                                                      || eventData.absoluteTimeMs < root.showCurrentAbsoluteMs
-                                                                                      || !eventData.triggerable
-                                                                                      || root.eventOutsideShow(eventData)
-                                                        readonly property real maxX: Math.max(0,
-                                                            root.trackContentWidth - root.eventWidth)
-                                                        // 统一标准尺寸按缩放倍率变化，位置始终夹在轨道内容内。
-                                                        x: Math.min(eventData.xPx, eventItem.maxX)
-                                                        y: root.eventTopMargin
-                                                        width: root.eventWidth
-                                                        height: root.eventHeight
-                                                        color: eventItem.dimmed ? "#E0E0E0" : eventData.background
-                                                        border.width: eventItem.selected ? 2 : 1
-                                                        border.color: eventItem.selected
-                                                                      ? queueData.color
-                                                                      : (eventItem.dimmed ? "#BBBBBB" : eventData.borderColor)
-                                                        radius: eventData.shape === "rounded" ? 6 : 0
-                                                        opacity: !eventData.enabled ? 0.45
-                                                                : (eventItem.dimmed ? 0.6
-                                                                    : (root.controller && root.controller.running ? 0.85 : 1.0))
+                                                    // 齿轮：打开队列属性设置窗口
+                                                    Item {
+                                                        objectName: "queueSettingsButton-" + queueId
+                                                        width: 20
+                                                        height: 20
+                                                        // 演出运行中禁止修改队列属性：整个按钮连同图标一起置灰。
+                                                        enabled: root.controller && !root.controller.running
+                                                        opacity: enabled ? 1.0 : 0.4
 
-                                                        // 三行内容：类型标签在上、触发时间居中、事件名称在下。
-                                                        Rectangle {
-                                                            id: typeBadge
-                                                            objectName: "eventTypeBadge-" + eventData.id
-                                                            anchors.top: parent.top
-                                                            anchors.left: parent.left
-                                                            anchors.right: parent.right
-                                                            anchors.leftMargin: 4
-                                                            anchors.rightMargin: 4
-                                                            anchors.topMargin: 2
-                                                            height: 14
-                                                            radius: 2
-                                                            color: eventItem.selected ? queueData.color : "#E0E0E0"
-                                                            Text {
-                                                                id: typeText
-                                                                objectName: "eventTypeText-" + eventData.id
-                                                                anchors.fill: parent
-                                                                text: root.controller.typeDisplayName(eventData.typeId)
-                                                                color: eventItem.selected ? "#FFFFFF"
-                                                                                          : (eventItem.dimmed ? "#757575" : "#424242")
-                                                                font.pixelSize: 10
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                                verticalAlignment: Text.AlignVCenter
-                                                                elide: Text.ElideRight
-                                                            }
-                                                        }
-
-                                                        Text {
-                                                            id: timeText
-                                                            objectName: "eventTimeText-" + eventData.id
-                                                            anchors.top: typeBadge.bottom
-                                                            anchors.left: parent.left
-                                                            anchors.right: parent.right
-                                                            anchors.leftMargin: 4
-                                                            anchors.rightMargin: 4
-                                                            height: 15
-                                                            text: root.displayEventTime(eventData.absoluteTimeMs)
-                                                            color: eventItem.dimmed ? "#757575" : eventData.textColor
-                                                            font.pixelSize: 11
-                                                            font.bold: true
-                                                            elide: Text.ElideNone
-                                                        }
-
-                                                        Text {
-                                                            id: nameText
-                                                            objectName: "eventNameText-" + eventData.id
-                                                            anchors.top: timeText.bottom
-                                                            anchors.left: parent.left
-                                                            anchors.right: parent.right
-                                                            anchors.leftMargin: 4
-                                                            anchors.rightMargin: 4
-                                                            height: 12
-                                                            text: root.displayEventName(eventData.name,
-                                                                                        eventData.fontSize)
-                                                            color: eventItem.dimmed ? "#757575" : eventData.textColor
-                                                            font.pixelSize: Math.min(eventData.fontSize, 11)
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        // 底行操作图标：齿轮打开事件属性，复制生成同队列事件副本。
-                                                        Row {
-                                                            objectName: "eventActions-" + eventData.id
-                                                            anchors.left: parent.left
-                                                            anchors.bottom: parent.bottom
-                                                            anchors.leftMargin: 4
-                                                            anchors.bottomMargin: 1
-                                                            spacing: 6
-                                                            z: 2
-
-                                                            Item {
-                                                                objectName: "eventSettingsButton-" + eventData.id
-                                                                width: 16
-                                                                height: 16
-
-                                                                Canvas {
-                                                                    anchors.centerIn: parent
-                                                                    width: 13
-                                                                    height: 13
-                                                                    onPaint: {
-                                                                        const ctx = getContext("2d")
-                                                                        ctx.reset()
-                                                                        const cx = width / 2
-                                                                        const cy = height / 2
-                                                                        const teeth = 8
-                                                                        ctx.beginPath()
-                                                                        for (let i = 0; i < teeth * 2; ++i) {
-                                                                            const r = (i % 2 === 0) ? width * 0.5 : width * 0.34
-                                                                            const a = Math.PI * i / teeth - Math.PI / 2
-                                                                            const x = cx + Math.cos(a) * r
-                                                                            const y = cy + Math.sin(a) * r
-                                                                            if (i === 0)
-                                                                                ctx.moveTo(x, y)
-                                                                            else
-                                                                                ctx.lineTo(x, y)
-                                                                        }
-                                                                        ctx.closePath()
-                                                                        ctx.fillStyle = "#5C6BC0"
-                                                                        ctx.fill()
-                                                                        ctx.globalCompositeOperation = "destination-out"
-                                                                        ctx.beginPath()
-                                                                        ctx.arc(cx, cy, width * 0.18, 0, Math.PI * 2)
-                                                                        ctx.fill()
-                                                                        ctx.globalCompositeOperation = "source-over"
-                                                                    }
+                                                        Canvas {
+                                                            id: gearIcon
+                                                            anchors.centerIn: parent
+                                                            width: 13
+                                                            height: 13
+                                                            onPaint: {
+                                                                const ctx = getContext("2d")
+                                                                ctx.reset()
+                                                                const cx = width / 2
+                                                                const cy = height / 2
+                                                                const teeth = 8
+                                                                ctx.beginPath()
+                                                                for (let i = 0; i < teeth * 2; ++i) {
+                                                                    const r = (i % 2 === 0) ? width * 0.5 : width * 0.34
+                                                                    const a = Math.PI * i / teeth - Math.PI / 2
+                                                                    const x = cx + Math.cos(a) * r
+                                                                    const y = cy + Math.sin(a) * r
+                                                                    if (i === 0)
+                                                                        ctx.moveTo(x, y)
+                                                                    else
+                                                                        ctx.lineTo(x, y)
                                                                 }
-
-                                                                MouseArea {
-                                                                    anchors.fill: parent
-                                                                    z: 2
-                                                                    preventStealing: true
-                                                                    enabled: root.controller && !root.controller.running
-                                                                    cursorShape: Qt.PointingHandCursor
-                                                                    onClicked: function () {
-                                                                        if (root.eventPropertiesWindow)
-                                                                            root.eventPropertiesWindow.showFor(queueId,
-                                                                                                          eventData.id,
-                                                                                                          eventData.typeId)
-                                                                    }
-                                                                }
-                                                            }
-
-                                                            Item {
-                                                                objectName: "eventCopyButton-" + eventData.id
-                                                                width: 16
-                                                                height: 16
-
-                                                                Canvas {
-                                                                    anchors.centerIn: parent
-                                                                    width: 13
-                                                                    height: 13
-                                                                    onPaint: {
-                                                                        const ctx = getContext("2d")
-                                                                        ctx.reset()
-                                                                        ctx.strokeStyle = "#5C6BC0"
-                                                                        ctx.lineWidth = 1.4
-                                                                        ctx.strokeRect(1.5, 1.5, width - 5, height - 5)
-                                                                        ctx.strokeRect(4, 4, width - 5, height - 5)
-                                                                    }
-                                                                }
-
-                                                                MouseArea {
-                                                                    anchors.fill: parent
-                                                                    z: 2
-                                                                    preventStealing: true
-                                                                    enabled: root.controller && !root.controller.running
-                                                                    cursorShape: Qt.PointingHandCursor
-                                                                    onClicked: function () {
-                                                                        if (root.controller)
-                                                                            root.controller.copyEvent(queueId,
-                                                                                                      eventData.id)
-                                                                    }
-                                                                }
+                                                                ctx.closePath()
+                                                                ctx.fillStyle = "#5C6BC0"
+                                                                ctx.fill()
+                                                                ctx.globalCompositeOperation = "destination-out"
+                                                                ctx.beginPath()
+                                                                ctx.arc(cx, cy, width * 0.18, 0, Math.PI * 2)
+                                                                ctx.fill()
+                                                                ctx.globalCompositeOperation = "source-over"
                                                             }
                                                         }
 
                                                         MouseArea {
                                                             anchors.fill: parent
-                                                            drag.target: parent
-                                                            drag.axis: Drag.XAxis
-                                                            drag.minimumX: 0
-                                                            drag.maximumX: eventItem.maxX
-                                                            preventStealing: true
-                                                            enabled: root.controller && !root.controller.running
-                                                            onPressed: function (mouse) {
-                                                                root.selectEvent(queueId, eventData.id)
-                                                                eventItem.startX = eventItem.x
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: function () {
+                                                                if (root.queuePropertiesDialog)
+                                                                    root.queuePropertiesDialog.openFor(queueId)
                                                             }
-                                                            onDoubleClicked: function () {
-                                                                if (root.eventPropertiesWindow)
-                                                                    root.eventPropertiesWindow.showFor(queueId,
-                                                                                                  eventData.id,
-                                                                                                  eventData.typeId)
-                                                            }
-                                                            onReleased: function () {
-                                                                if (!root.controller)
-                                                                    return
-                                                                const ppm = root.controller.timeline.pixelsPerMinute
-                                                                if (ppm <= 0)
-                                                                    return
-                                                                // 释放时再夹一次边界，避免拖动过程中越过轨道两端。
-                                                                const boundedX = Math.max(0,
-                                                                    Math.min(eventItem.x, eventItem.maxX))
-                                                                // 开了约束就把事件夹进表演区间（按绝对时刻算）。
-                                                                eventItem.x = boundedX
-                                                                const ms = root.absoluteToRelativeMs(
-                                                                    root.constrainAbsoluteMs(
-                                                                        boundedX / ppm * 60000))
-                                                                root.controller.setEventProperties(queueId,
-                                                                                                   eventData.id,
-                                                                                                   { "timeMs": ms })
+                                                        }
+                                                    }
+
+                                                    // 复制：复制本队列并追加到末尾
+                                                    Item {
+                                                        objectName: "queueCopyButton-" + queueId
+                                                        width: 20
+                                                        height: 20
+
+                                                        Canvas {
+                                                            id: copyIcon
+                                                            anchors.centerIn: parent
+                                                            width: 13
+                                                            height: 13
+                                                            onPaint: {
+                                                                const ctx = getContext("2d")
+                                                                ctx.reset()
+                                                                ctx.strokeStyle = "#5C6BC0"
+                                                                ctx.lineWidth = 1.4
+                                                                // 后层方框
+                                                                ctx.strokeRect(1.5, 1.5, width - 5, height - 5)
+                                                                // 前层方框
+                                                                ctx.strokeRect(4, 4, width - 5, height - 5)
                                                             }
                                                         }
 
-                                                        // 事件使能状态只用卡片灰显表示，切换在事件属性窗口中完成。
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            enabled: root.controller && !root.controller.running
+                                                            onClicked: function () {
+                                                                if (root.controller)
+                                                                    root.controller.copyQueue(queueId)
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Item { Layout.fillWidth: true }
+                                                }
+                                            }
+                                        }
+
+                                        // 右侧：事件轨道容器（可拖入事件卡片），宽度即"轨道宽度"
+                                        Rectangle {
+                                            id: trackCard
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            color: "#FAFAFA"
+                                            border.color: "#EEEEEE"
+                                            radius: 4
+                                            clip: true
+
+                                            // 事件容器上方的标签栏：选中队列时整条填充蓝色。
+                                            Rectangle {
+                                                id: trackHeader
+                                                objectName: "queueSelectionTab-" + queueId
+                                                anchors.top: parent.top
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                height: root.trackHeaderHeight
+                                                color: queueCard.selected ? queueData.color : "#F0F2F5"
+                                                radius: 4
+
+                                                // 整条标签栏都可拖动排序；未拖动则按点击选中队列。
+                                                MouseArea {
+                                                    id: headerDragArea
+                                                    objectName: "queueDragArea-" + queueId
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.SizeVerCursor
+                                                    preventStealing: true
+                                                    onPressed: function (mouse) {
+                                                        mouse.accepted = true
+                                                        root.beginDrag(queueId)
+                                                    }
+                                                    onPositionChanged: function (mouse) {
+                                                        if (pressed) {
+                                                            mouse.accepted = true
+                                                            root.updateDrag(headerDragArea.mapToGlobal(mouse.x,
+                                                                                                      mouse.y).y)
+                                                        }
+                                                    }
+                                                    onReleased: {
+                                                        const moved = root.dropTargetIndex !== root.dragOriginalIndex
+                                                        root.endDrag()
+                                                        if (!moved)
+                                                            root.selectQueue(queueId)
+                                                    }
+                                                    onCanceled: root.endDrag()
+                                                }
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 4
+                                                    anchors.rightMargin: 4
+                                                    spacing: 4
+
+                                                    // 拖动排序手柄（自绘，避免字体缺字）
+                                                    Rectangle {
+                                                        id: grip
+                                                        objectName: "queueDragHandle-" + queueId
+                                                        width: 20
+                                                        height: 18
+                                                        color: root.draggingQueueId === queueId ? "#DCEBFB" : "transparent"
+                                                        radius: 3
+
+                                                        Column {
+                                                            anchors.centerIn: parent
+                                                            spacing: 2
+                                                            Repeater {
+                                                                model: 3
+                                                                delegate: Rectangle {
+                                                                    width: 12
+                                                                    height: 2
+                                                                    radius: 1
+                                                                    color: queueCard.selected ? "#FFFFFF" : "#9E9E9E"
+                                                                }
+                                                            }
+                                                        }
+
+                                                    }
+
+                                                    Text {
+                                                        objectName: "queueSelectionTabLabel-" + queueId
+                                                        text: queueCard.queueName !== ""
+                                                              ? queueCard.queueName : qsTr("未命名队列")
+                                                        color: queueCard.selected ? "#FFFFFF" : "#555555"
+                                                        font.pixelSize: 11
+                                                        elide: Text.ElideRight
+                                                        verticalAlignment: Text.AlignVCenter
+                                                        Layout.fillWidth: true
+                                                    }
+                                                }
+                                            }
+
+                                            // 事件轨道：只有这一层内容横向滚动，左侧队列信息保持不动。
+                                            Flickable {
+                                                id: trackFlick
+                                                objectName: "queueEventFlick-" + queueId
+                                                anchors.top: trackHeader.bottom
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.bottom: parent.bottom
+                                                clip: true
+                                                contentWidth: root.trackContentWidth
+                                                contentHeight: height
+                                                flickableDirection: Flickable.HorizontalFlick
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                interactive: root.controller && !root.controller.running
+
+                                                // 事件更新会重建队列委托；新 Flickable 默认从 0 开始，
+                                                // 必须主动对齐共享视口，避免拖动事件后轨道位置跳回起点。
+                                                Component.onCompleted: {
+                                                    if (Math.abs(trackFlick.contentX - root.trackX) > 0.5)
+                                                        trackFlick.contentX = root.trackX
+                                                }
+
+                                                // 所有队列卡片共享同一视口位置。
+                                                Connections {
+                                                    target: root
+                                                    function onTrackXChanged() {
+                                                        if (Math.abs(trackFlick.contentX - root.trackX) > 0.5)
+                                                            trackFlick.contentX = root.trackX
+                                                    }
+                                                    function onTrackContentWidthChanged() {
+                                                        if (trackFlick.contentX > root.maxTrackScroll)
+                                                            trackFlick.contentX = root.maxTrackScroll
+                                                    }
+                                                }
+
+                                                onContentXChanged: {
+                                                    if (Math.abs(root.trackX - trackFlick.contentX) > 0.5)
+                                                        root.setTrackX(trackFlick.contentX, true)
+                                                }
+
+                                                Item {
+                                                    id: trackContent
+                                                    width: root.trackContentWidth
+                                                    height: parent.height
+
+                                                    // 空白处点击选中队列；不吞掉按下事件，保留轨道横向拖动。
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        propagateComposedEvents: true
+                                                        onPressed: function (mouse) {
+                                                            root.selectQueue(queueId)
+                                                            mouse.accepted = false
+                                                        }
+                                                    }
+
+                                                    DropArea {
+                                                        id: dropArea
+                                                        anchors.fill: parent
+                                                        keys: ["eventType"]
+                                                        onEntered: function (drag) {
+                                                            drag.accepted = root.controller
+                                                                && root.controller.canAddEvent(queueId,
+                                                                                               drag.getDataAsString("eventType"))
+                                                        }
+                                                        onDropped: function (drag) {
+                                                            if (!root.controller)
+                                                                return
+                                                            const ppm = root.controller.timeline.pixelsPerMinute
+                                                            if (ppm <= 0)
+                                                                return
+                                                            // 轨道与时间轴同一套绝对坐标，拖放位置换算成相对演出起点的毫秒码。
+                                                            const maxMs = Math.max(0,
+                                                                (root.trackContentWidth - root.eventWidth)
+                                                                / ppm * 60000)
+                                                            const absoluteMs = root.constrainAbsoluteMs(
+                                                                Math.min(maxMs,
+                                                                         Math.max(0, drag.x / ppm * 60000)))
+                                                            const ms = root.absoluteToRelativeMs(absoluteMs)
+                                                            root.controller.addEvent(queueId,
+                                                                                     drag.getDataAsString("eventType"), ms)
+                                                        }
+                                                    }
+
+                                                    Repeater {
+                                                        objectName: "eventsRepeater-" + queueId
+                                                        model: queueData.events
+                                                        delegate: Rectangle {
+                                                            id: eventItem
+                                                            objectName: "eventItem-" + modelData.id
+                                                            property var eventData: modelData
+                                                            property real startX: 0
+                                                            readonly property bool selected: root.selectedEventId === eventData.id
+                                                            // 已触发、时刻已过去、超出表演区间或未使能的事件统一灰显；选中态仍优先显示蓝框。
+                                                            readonly property bool dimmed: !eventData.enabled
+                                                                                          || eventData.triggered === true
+                                                                                          || eventData.absoluteTimeMs < root.showCurrentAbsoluteMs
+                                                                                          || !eventData.triggerable
+                                                                                          || root.eventOutsideShow(eventData)
+                                                            readonly property real maxX: Math.max(0,
+                                                                root.trackContentWidth - root.eventWidth)
+                                                            // 统一标准尺寸按缩放倍率变化，位置始终夹在轨道内容内。
+                                                            x: Math.min(eventData.xPx, eventItem.maxX)
+                                                            y: root.eventTopMargin
+                                                            width: root.eventWidth
+                                                            height: root.eventHeight
+                                                            color: eventItem.dimmed ? "#E0E0E0" : eventData.background
+                                                            border.width: eventItem.selected ? 2 : 1
+                                                            border.color: eventItem.selected
+                                                                          ? queueData.color
+                                                                          : (eventItem.dimmed ? "#BBBBBB" : eventData.borderColor)
+                                                            radius: eventData.shape === "rounded" ? 6 : 0
+                                                            opacity: !eventData.enabled ? 0.45
+                                                                    : (eventItem.dimmed ? 0.6
+                                                                        : (root.controller && root.controller.running ? 0.85 : 1.0))
+
+                                                            // 三行内容：类型标签在上、触发时间居中、事件名称在下。
+                                                            Rectangle {
+                                                                id: typeBadge
+                                                                objectName: "eventTypeBadge-" + eventData.id
+                                                                anchors.top: parent.top
+                                                                anchors.left: parent.left
+                                                                anchors.right: parent.right
+                                                                anchors.leftMargin: 4
+                                                                anchors.rightMargin: 4
+                                                                anchors.topMargin: 2
+                                                                height: 14
+                                                                radius: 2
+                                                                color: eventItem.selected ? queueData.color : "#E0E0E0"
+                                                                Text {
+                                                                    id: typeText
+                                                                    objectName: "eventTypeText-" + eventData.id
+                                                                    anchors.fill: parent
+                                                                    text: root.controller.typeDisplayName(eventData.typeId)
+                                                                    color: eventItem.selected ? "#FFFFFF"
+                                                                                              : (eventItem.dimmed ? "#757575" : "#424242")
+                                                                    font.pixelSize: 10
+                                                                    horizontalAlignment: Text.AlignHCenter
+                                                                    verticalAlignment: Text.AlignVCenter
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                id: timeText
+                                                                objectName: "eventTimeText-" + eventData.id
+                                                                anchors.top: typeBadge.bottom
+                                                                anchors.left: parent.left
+                                                                anchors.right: parent.right
+                                                                anchors.leftMargin: 4
+                                                                anchors.rightMargin: 4
+                                                                height: 15
+                                                                text: root.displayEventTime(eventData.absoluteTimeMs)
+                                                                color: eventItem.dimmed ? "#757575" : eventData.textColor
+                                                                font.pixelSize: 11
+                                                                font.bold: true
+                                                                elide: Text.ElideNone
+                                                            }
+
+                                                            Text {
+                                                                id: nameText
+                                                                objectName: "eventNameText-" + eventData.id
+                                                                anchors.top: timeText.bottom
+                                                                anchors.left: parent.left
+                                                                anchors.right: parent.right
+                                                                anchors.leftMargin: 4
+                                                                anchors.rightMargin: 4
+                                                                height: 12
+                                                                text: root.displayEventName(eventData.name,
+                                                                                            eventData.fontSize)
+                                                                color: eventItem.dimmed ? "#757575" : eventData.textColor
+                                                                font.pixelSize: Math.min(eventData.fontSize, 11)
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            // 底行操作图标：齿轮打开事件属性，复制生成同队列事件副本。
+                                                            Row {
+                                                                objectName: "eventActions-" + eventData.id
+                                                                anchors.left: parent.left
+                                                                anchors.bottom: parent.bottom
+                                                                anchors.leftMargin: 4
+                                                                anchors.bottomMargin: 1
+                                                                spacing: 6
+                                                                z: 2
+
+                                                                Item {
+                                                                    objectName: "eventSettingsButton-" + eventData.id
+                                                                    width: 16
+                                                                    height: 16
+
+                                                                    Canvas {
+                                                                        anchors.centerIn: parent
+                                                                        width: 13
+                                                                        height: 13
+                                                                        onPaint: {
+                                                                            const ctx = getContext("2d")
+                                                                            ctx.reset()
+                                                                            const cx = width / 2
+                                                                            const cy = height / 2
+                                                                            const teeth = 8
+                                                                            ctx.beginPath()
+                                                                            for (let i = 0; i < teeth * 2; ++i) {
+                                                                                const r = (i % 2 === 0) ? width * 0.5 : width * 0.34
+                                                                                const a = Math.PI * i / teeth - Math.PI / 2
+                                                                                const x = cx + Math.cos(a) * r
+                                                                                const y = cy + Math.sin(a) * r
+                                                                                if (i === 0)
+                                                                                    ctx.moveTo(x, y)
+                                                                                else
+                                                                                    ctx.lineTo(x, y)
+                                                                            }
+                                                                            ctx.closePath()
+                                                                            ctx.fillStyle = "#5C6BC0"
+                                                                            ctx.fill()
+                                                                            ctx.globalCompositeOperation = "destination-out"
+                                                                            ctx.beginPath()
+                                                                            ctx.arc(cx, cy, width * 0.18, 0, Math.PI * 2)
+                                                                            ctx.fill()
+                                                                            ctx.globalCompositeOperation = "source-over"
+                                                                        }
+                                                                    }
+
+                                                                    MouseArea {
+                                                                        anchors.fill: parent
+                                                                        z: 2
+                                                                        preventStealing: true
+                                                                        enabled: root.controller && !root.controller.running
+                                                                        cursorShape: Qt.PointingHandCursor
+                                                                        onClicked: function () {
+                                                                            if (root.eventPropertiesWindow)
+                                                                                root.eventPropertiesWindow.showFor(queueId,
+                                                                                                              eventData.id,
+                                                                                                              eventData.typeId)
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                Item {
+                                                                    objectName: "eventCopyButton-" + eventData.id
+                                                                    width: 16
+                                                                    height: 16
+
+                                                                    Canvas {
+                                                                        anchors.centerIn: parent
+                                                                        width: 13
+                                                                        height: 13
+                                                                        onPaint: {
+                                                                            const ctx = getContext("2d")
+                                                                            ctx.reset()
+                                                                            ctx.strokeStyle = "#5C6BC0"
+                                                                            ctx.lineWidth = 1.4
+                                                                            ctx.strokeRect(1.5, 1.5, width - 5, height - 5)
+                                                                            ctx.strokeRect(4, 4, width - 5, height - 5)
+                                                                        }
+                                                                    }
+
+                                                                    MouseArea {
+                                                                        anchors.fill: parent
+                                                                        z: 2
+                                                                        preventStealing: true
+                                                                        enabled: root.controller && !root.controller.running
+                                                                        cursorShape: Qt.PointingHandCursor
+                                                                        onClicked: function () {
+                                                                            if (root.controller)
+                                                                                root.controller.copyEvent(queueId,
+                                                                                                          eventData.id)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            MouseArea {
+                                                                anchors.fill: parent
+                                                                drag.target: parent
+                                                                drag.axis: Drag.XAxis
+                                                                drag.minimumX: 0
+                                                                drag.maximumX: eventItem.maxX
+                                                                preventStealing: true
+                                                                enabled: root.controller && !root.controller.running
+                                                                onPressed: function (mouse) {
+                                                                    root.selectEvent(queueId, eventData.id)
+                                                                    eventItem.startX = eventItem.x
+                                                                }
+                                                                onDoubleClicked: function () {
+                                                                    if (root.eventPropertiesWindow)
+                                                                        root.eventPropertiesWindow.showFor(queueId,
+                                                                                                      eventData.id,
+                                                                                                      eventData.typeId)
+                                                                }
+                                                                onReleased: function () {
+                                                                    if (!root.controller)
+                                                                        return
+                                                                    const ppm = root.controller.timeline.pixelsPerMinute
+                                                                    if (ppm <= 0)
+                                                                        return
+                                                                    // 释放时再夹一次边界，避免拖动过程中越过轨道两端。
+                                                                    const boundedX = Math.max(0,
+                                                                        Math.min(eventItem.x, eventItem.maxX))
+                                                                    // 开了约束就把事件夹进表演区间（按绝对时刻算）。
+                                                                    eventItem.x = boundedX
+                                                                    const ms = root.absoluteToRelativeMs(
+                                                                        root.constrainAbsoluteMs(
+                                                                            boundedX / ppm * 60000))
+                                                                    root.controller.setEventProperties(queueId,
+                                                                                                       eventData.id,
+                                                                                                       { "timeMs": ms })
+                                                                }
+                                                            }
+
+                                                            // 事件使能状态只用卡片灰显表示，切换在事件属性窗口中完成。
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1062,7 +1078,44 @@ Rectangle {
                             }
                         }
                     }
+
+                // 队列卡片数量不限，内容高度可能超出视图，右侧常驻垂直滚动条。
+                ScrollBar {
+                    id: verticalBar
+                    objectName: "queueVerticalScrollBar"
+                    orientation: Qt.Vertical
+                    policy: ScrollBar.AlwaysOn
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 12
+
+                    // ScrollBar 未公开 flickable 属性，这里与队列视图手动联动。
+                    readonly property real maxScroll: Math.max(0, flick.contentHeight - flick.height)
+
+                    size: flick.contentHeight > 0 ? Math.min(1, flick.height / flick.contentHeight) : 1
+
+                    function syncFromView() {
+                        const target = maxScroll > 0 ? flick.contentY / maxScroll : 0
+                        if (Math.abs(position - target) > 0.0001)
+                            position = target
+                    }
+
+                    onPositionChanged: {
+                        const target = position * maxScroll
+                        if (Math.abs(flick.contentY - target) > 0.5)
+                            flick.contentY = target
+                    }
+
+                    Connections {
+                        target: flick
+                        function onContentYChanged() { verticalBar.syncFromView() }
+                        function onContentHeightChanged() { verticalBar.syncFromView() }
+                        function onHeightChanged() { verticalBar.syncFromView() }
+                    }
                 }
+            }
+
 
                 // 底部滑块只滚动事件轨道内容，不影响整行队列卡片的显示位置。
                 ScrollBar {
@@ -1082,13 +1135,13 @@ Rectangle {
                     size: root.timelineVisibleRatio
 
                     function syncFromView() {
-                        const target = root.trackX / root.timelineScrollRange
+                        const target = root.trackRatio
                         if (Math.abs(position - target) > 0.0001)
                             position = target
                     }
 
                     onPositionChanged: {
-                        root.setTrackX(position * root.timelineScrollRange, true)
+                        root.setTrackX(position * root.maxTrackScroll, true)
                     }
 
                     Connections {
@@ -1100,39 +1153,7 @@ Rectangle {
                 }
             }
 
-            // 队列卡片数量不限，内容高度可能超出视图，右侧常驻垂直滚动条。
-            ScrollBar {
-                id: verticalBar
-                objectName: "queueVerticalScrollBar"
-                orientation: Qt.Vertical
-                policy: ScrollBar.AlwaysOn
-                Layout.fillHeight: true
-                Layout.preferredWidth: 12
 
-                // ScrollBar 未公开 flickable 属性，这里与队列视图手动联动。
-                readonly property real maxScroll: Math.max(0, flick.contentHeight - flick.height)
-
-                size: flick.contentHeight > 0 ? Math.min(1, flick.height / flick.contentHeight) : 1
-
-                function syncFromView() {
-                    const target = maxScroll > 0 ? flick.contentY / maxScroll : 0
-                    if (Math.abs(position - target) > 0.0001)
-                        position = target
-                }
-
-                onPositionChanged: {
-                    const target = position * maxScroll
-                    if (Math.abs(flick.contentY - target) > 0.5)
-                        flick.contentY = target
-                }
-
-                Connections {
-                    target: flick
-                    function onContentYChanged() { verticalBar.syncFromView() }
-                    function onContentHeightChanged() { verticalBar.syncFromView() }
-                    function onHeightChanged() { verticalBar.syncFromView() }
-                }
-            }
         }
     }
 }

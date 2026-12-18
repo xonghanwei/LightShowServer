@@ -801,11 +801,15 @@ void TestUi::eventPaletteWindowAndScrollBar()
     QVERIFY(scrollBar->width() > 0);
     QVERIFY(scrollBar->property("size").toReal() > 0);
     QVERIFY(scrollBar->property("position").toReal() >= 0);
-    // 滚动条位于队列视图右侧之外，不遮挡队列卡片的右边缘拖拽手柄。
+    // 滚动条贴在队列视图的右边缘（浮在列表上方，不另占一列宽度）：
+    // 单独占一列会把事件轨道挤窄，与时间轴刻度区不等宽，两个滑块就对不上。
     auto *flick = qobject_cast<QQuickItem *>(findObject(QStringLiteral("queueFlick")));
     QVERIFY(flick != nullptr);
-    QVERIFY2(scrollBar->x() >= flick->x() + flick->width(),
-             "滚动条未位于队列视图右侧");
+    QVERIFY2(qAbs((scrollBar->x() + scrollBar->width())
+                  - (flick->x() + flick->width())) < 1.0,
+             qPrintable(QStringLiteral("垂直滚动条没有贴在队列视图右边缘: %1 / %2")
+                            .arg(scrollBar->x() + scrollBar->width())
+                            .arg(flick->x() + flick->width())));
 
     // 主界面提供打开事件卡片弹窗的菜单入口。
     QVERIFY(findObject(QStringLiteral("eventPaletteMenuItem")) != nullptr);
@@ -3096,8 +3100,9 @@ void TestUi::queueTrackUsesAbsoluteTime()
 }
 
 /**
- * 把队列底部滑块拖到最右：时间轴的视口与「位置」滑块必须同时到最右。
- * 两个滑块共用时间轴的可滚动范围，才不会出现一个到头了另一个还差一截。
+ * 队列底部滑块与时间轴滑块必须共用一把尺子：
+ * 视口等宽（两边看同一段时间）、量程相等（滑块同步），
+ * 拖到最右时两个滑块同时到头，队列事件轨道的内容也必须全部露出来。
  */
 void TestUi::queueSliderDragToEndSyncsTimeline()
 {
@@ -3107,16 +3112,50 @@ void TestUi::queueSliderDragToEndSyncsTimeline()
     showProps.insert(QStringLiteral("showEndTime"), QStringLiteral("22:15:00"));
     m_viewModel->setProjectProperties(showProps);
     QVERIFY(m_viewModel->setZoom(2.0));
+
+    // 放一个靠近当天末尾的事件：滑块拉到最右时它必须露在轨道里。
+    QVERIFY(m_viewModel->addQueue(QStringLiteral("light")));
+    const QString queueId = m_viewModel->queues().last().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QVERIFY(!queueId.isEmpty());
+    QString typeId;
+    const QVariantList palette = m_viewModel->palette();
+    for (const QVariant &entry : palette) {
+        const QString candidate = entry.toMap().value(QStringLiteral("typeId")).toString();
+        if (!candidate.isEmpty() && m_viewModel->canAddEvent(queueId, candidate)) {
+            typeId = candidate;
+            break;
+        }
+    }
+    QVERIFY(!typeId.isEmpty());
+    // 相对演出起点 3 小时 → 绝对时刻 22:30，靠近当天末尾。
+    QVERIFY(m_viewModel->addEvent(queueId, typeId, 3 * 3600000));
     QTest::qWait(400);
 
     QObject *bar = findObject(QStringLiteral("queueHorizontalScrollBar"));
     QObject *timeline = findObject(QStringLiteral("timelineCard"));
     QObject *slider = findObject(QStringLiteral("timelinePositionSlider"));
+    QObject *panel = findObject(QStringLiteral("queuePanel"));
+    auto *timelineFlick = qobject_cast<QQuickItem *>(findObject(QStringLiteral("timelineFlick")));
     QVERIFY(bar != nullptr);
     QVERIFY(timeline != nullptr);
     QVERIFY(slider != nullptr);
+    QVERIFY(panel != nullptr);
+    QVERIFY(timelineFlick != nullptr);
     auto *barItem = qobject_cast<QQuickItem *>(bar);
     QVERIFY(barItem != nullptr);
+
+    // 第一步：同步缩放与视口——队列轨道与时间轴刻度区等宽，滚动量程也相等。
+    const double queueViewport = panel->property("eventViewportWidth").toDouble();
+    QVERIFY2(qAbs(queueViewport - timelineFlick->width()) < 1.0,
+             qPrintable(QStringLiteral("队列轨道视口与时间轴刻度区不等宽: %1 / %2")
+                            .arg(queueViewport).arg(timelineFlick->width())));
+    const double queueRange = panel->property("maxTrackScroll").toDouble();
+    const double timelineRange = timeline->property("maxContentX").toDouble()
+                                 - timeline->property("minContentX").toDouble();
+    QVERIFY2(qAbs(queueRange - timelineRange) < 1.0,
+             qPrintable(QStringLiteral("队列轨道与时间轴的滚动量程不一致: %1 / %2")
+                            .arg(queueRange).arg(timelineRange)));
 
     // 把队列底部滑块拖到最右（与用户拖手柄到最右是同一条代码路径）。
     QVERIFY(bar->setProperty("position", 1.0));
@@ -3132,6 +3171,41 @@ void TestUi::queueSliderDragToEndSyncsTimeline()
     QVERIFY2(slider->property("visualPosition").toDouble() > 0.98,
              qPrintable(QStringLiteral("时间轴位置滑块没有到最右: %1")
                             .arg(slider->property("visualPosition").toDouble())));
+
+    // 队列事件轨道也必须滚到底：内容末尾不能藏在视口外。
+    QObject *queuesRepeater = findObject(QStringLiteral("queuesRepeater"));
+    QVERIFY(queuesRepeater != nullptr);
+    QQuickItem *card = delegateByName(queuesRepeater, QStringLiteral("queueCard-") + queueId);
+    QVERIFY(card != nullptr);
+    QQuickItem *trackFlick = qobject_cast<QQuickItem *>(card->findChild<QObject *>(
+        QStringLiteral("queueEventFlick-") + queueId));
+    QVERIFY(trackFlick != nullptr);
+    const double trackScroll = trackFlick->property("contentX").toDouble();
+    const double trackMaxScroll = trackFlick->property("contentWidth").toDouble()
+                                  - trackFlick->width();
+    QVERIFY2(qAbs(trackScroll - trackMaxScroll) < 1.0,
+             qPrintable(QStringLiteral("队列事件轨道没有滚到末尾: %1 / %2")
+                            .arg(trackScroll).arg(trackMaxScroll)));
+    // 末尾附近的事件必须真的露在窗口里。
+    QObject *eventsRepeater = card->findChild<QObject *>(
+        QStringLiteral("eventsRepeater-") + queueId);
+    QVERIFY(eventsRepeater != nullptr);
+    QQuickItem *eventItem = nullptr;
+    for (int i = 0; i < eventsRepeater->property("count").toInt(); ++i) {
+        QQuickItem *item = delegateByName(eventsRepeater,
+                                          QStringLiteral("eventItem-")
+                                          + m_viewModel->queues().last().toMap()
+                                                .value(QStringLiteral("events")).toList()
+                                                .at(i).toMap()
+                                                .value(QStringLiteral("id")).toString());
+        if (item)
+            eventItem = item;
+    }
+    QVERIFY(eventItem != nullptr);
+    const QPointF eventScene = eventItem->mapToScene(QPointF(0, 0));
+    QVERIFY2(eventScene.x() >= 0 && eventScene.x() < m_window->width(),
+             qPrintable(QStringLiteral("末尾事件没有出现在窗口里: %1")
+                            .arg(eventScene.x())));
 }
 
 int main(int argc, char *argv[])
