@@ -65,7 +65,7 @@ Window {
         root.queueId = qid
         root.eventId = eid
         root.typeId = tid
-        const fieldList = root.controller ? root.controller.eventFields(tid) : []
+        const fieldList = root.controller ? root.controller.eventFields(qid, eid) : []
         const values = ({})
         for (let i = 0; i < fieldList.length; ++i) {
             const key = fieldList[i].key

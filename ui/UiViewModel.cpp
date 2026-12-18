@@ -33,6 +33,11 @@ QString eventFieldLabel(const QString &key)
         { QStringLiteral("targetPoint"), QStringLiteral("目标点位") },
         { QStringLiteral("action"), QStringLiteral("动作") },
         { QStringLiteral("value"), QStringLiteral("数值") },
+        { QStringLiteral("method"), QStringLiteral("方法") },
+        { QStringLiteral("methodSlot"), QStringLiteral("方法槽") },
+        { QStringLiteral("delayMs"), QStringLiteral("延时(毫秒)") },
+        { QStringLiteral("id"), QStringLiteral("事件 ID") },
+        { QStringLiteral("typeId"), QStringLiteral("事件类型") },
     };
     return labels.value(key, key);
 }
@@ -1342,12 +1347,16 @@ bool UiViewModel::removeEvent(const QString &queueId, const QString &eventId)
     return true;
 }
 
-QVariantList UiViewModel::eventFields(const QString &typeId) const
+QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eventId) const
 {
-    // 事件属性页字段来自事件类型的属性 schema：
-    // 只列事件自身的属性，UI 接口属性不进属性页。
-    // 颜色不在属性页里显示；触发时间是事件的关键信息，放在第一个字段。
+    // 事件属性页字段按「当前事件」生成：
+    //  1) 事件类型 schema 里的自身属性（颜色不在页面上显示）；
+    //  2) 事件方法（payload）里实际用到的属性：方法 / 方法槽 / 延时；
+    //  3) 事件标识：事件 ID 与类型（只读）。
+    // 触发时间是事件的关键信息，放在第一个字段。
     // 字段按 {key, label, type, options} 输出，属性页与项目属性页用同一套渲染。
+    ls::IEvent *event = findEvent(queueId, eventId);
+    const QString typeId = event ? event->typeId() : QString();
     const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
     QStringList keys;
     const QJsonArray schemaFields = descriptor.propertySchema.value(QStringLiteral("fields")).toArray();
@@ -1361,8 +1370,17 @@ QVariantList UiViewModel::eventFields(const QString &typeId) const
         else
             keys.append(key);
     }
-    if (keys.isEmpty()) {
+    if (keys.isEmpty())
         keys = { QStringLiteral("timeMs"), QStringLiteral("name") };
+    // 事件方法相关属性：只有事件真的用到时才列出来。
+    if (event) {
+        const ls::EventPayload payload = event->payload();
+        if (!payload.method.isEmpty())
+            keys.append(QStringLiteral("method"));
+        if (payload.methodSlot != 0)
+            keys.append(QStringLiteral("methodSlot"));
+        if (payload.delayMs != 0)
+            keys.append(QStringLiteral("delayMs"));
     }
     QVariantList fields;
     for (const QString &key : keys) {
@@ -1373,6 +1391,19 @@ QVariantList UiViewModel::eventFields(const QString &typeId) const
         field.insert(QStringLiteral("options"), QVariantList());
         fields.append(field);
     }
+    // 事件标识：只读，让页面能看清当前编辑的是哪个事件。
+    QVariantMap idField;
+    idField.insert(QStringLiteral("key"), QStringLiteral("id"));
+    idField.insert(QStringLiteral("label"), eventFieldLabel(QStringLiteral("id")));
+    idField.insert(QStringLiteral("type"), QStringLiteral("readonly"));
+    idField.insert(QStringLiteral("options"), QVariantList());
+    fields.append(idField);
+    QVariantMap typeField;
+    typeField.insert(QStringLiteral("key"), QStringLiteral("typeId"));
+    typeField.insert(QStringLiteral("label"), eventFieldLabel(QStringLiteral("typeId")));
+    typeField.insert(QStringLiteral("type"), QStringLiteral("readonly"));
+    typeField.insert(QStringLiteral("options"), QVariantList());
+    fields.append(typeField);
     return fields;
 }
 

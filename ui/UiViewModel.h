@@ -161,10 +161,11 @@ public:
     Q_INVOKABLE bool setEventProperties(const QString &queueId, const QString &eventId,
                                         const QVariantMap &changes);
     /**
-     * 事件属性页字段清单：按事件类型的属性 schema 生成，
+     * 事件属性页字段清单：按「当前事件」生成——类型 schema 里的自身属性、
+     * 事件方法实际用到的属性（方法/方法槽/延时）与事件标识（只读）。
      * 每项含 key/label/type/options，与项目属性页同一套字段结构。
      */
-    Q_INVOKABLE QVariantList eventFields(const QString &typeId) const;
+    Q_INVOKABLE QVariantList eventFields(const QString &queueId, const QString &eventId) const;
     Q_INVOKABLE QVariant eventProperty(const QString &queueId, const QString &eventId,
                                        const QString &field) const;
 
