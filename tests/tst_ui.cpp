@@ -2945,6 +2945,17 @@ void TestUi::queueTrackUsesAbsoluteTime()
     QObject *timeline = findObject(QStringLiteral("timelineCard"));
     QVERIFY(horizontalBar != nullptr);
     QVERIFY(timeline != nullptr);
+    // 两条滑轨的起点必须对齐（队列滑块要避开左侧队列信息栏）：
+    // 起点错位时，同样的比例会落在不同的位置，两个滑块看起来对不上。
+    QObject *scrubber = findObject(QStringLiteral("timelinePositionScrubber"));
+    QVERIFY(scrubber != nullptr);
+    auto *barItem = qobject_cast<QQuickItem *>(horizontalBar);
+    auto *scrubberItem = qobject_cast<QQuickItem *>(scrubber);
+    QVERIFY(barItem != nullptr);
+    QVERIFY(scrubberItem != nullptr);
+    // 两条滑轨在窗口里的起点必须一致（各自的 x 是相对各自卡片的，要换算到场景坐标）。
+    QCOMPARE(qRound(barItem->mapToScene(QPointF(0, 0)).x()),
+             qRound(scrubberItem->mapToScene(QPointF(0, 0)).x()));
     QVERIFY(horizontalBar->setProperty("position", 0.5));
     QTest::qWait(250);
     const double trackX = panel->property("trackX").toDouble();

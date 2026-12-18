@@ -1026,6 +1026,10 @@ Rectangle {
                     policy: ScrollBar.AlwaysOn
                     Layout.fillWidth: true
                     Layout.preferredHeight: 12
+                    // 滑轨起点与事件轨道、时间轴刻度区对齐：
+                    // 卡片左边距 8 + 左侧信息栏 142 = 150，与时间轴的刻度区同宽。
+                    // 否则同样的比例会落在不同的屏幕位置，两个滑块看起来对不上。
+                    Layout.leftMargin: root.leftPanelWidth + 8
 
                     size: root.trackContentWidth > 0
                           ? Math.min(1, root.eventViewportWidth / root.trackContentWidth) : 1

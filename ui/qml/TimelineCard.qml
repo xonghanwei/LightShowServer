@@ -366,6 +366,12 @@ Rectangle {
                     target: root.controller
                     function onTimelineChanged() { positionSlider.syncViewport() }
                 }
+                // 视口滚动时立刻同步位置滑块：timelineChanged 只在刻度变化时发，
+                // 只靠它同步的话，位置滑块会停在旧位置，与队列滑块对不上。
+                Connections {
+                    target: flick
+                    function onContentXChanged() { positionSlider.syncViewport() }
+                }
                 function applyViewport() {
                     root.scrollViewportTo(positionSlider.value * 3600000)
                 }
