@@ -16,8 +16,8 @@ Rectangle {
     property string errorText: ""
 
     // 卡片高度由内容决定：列布局算出表单的实际高度。
-    // 底部多留 48px：数值框的上下箭头比文字框高，行高按小的算会被外框切掉。
-    implicitHeight: column.implicitHeight + 48
+    // 数值框高度已按箭头需要放大（26px），这里只留一点下边距即可。
+    implicitHeight: column.implicitHeight + 16
     Layout.preferredHeight: implicitHeight
     Layout.minimumHeight: implicitHeight
     radius: 4
