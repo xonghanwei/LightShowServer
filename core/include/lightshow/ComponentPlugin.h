@@ -2,6 +2,7 @@
 #define LS_COMPONENTPLUGIN_H
 
 #include "Interfaces.h"
+#include "EventMethod.h"
 #include "UiModel.h"
 
 #include <QObject>
@@ -50,6 +51,27 @@ public:
     {
         Q_UNUSED(eventTypeId);
         return {};
+    }
+
+    /**
+     * 该事件类型的方法定义（方法 + 参数 + 点位绑定）。
+     * 由**宿主**注册进方法表：插件与宿主各自静态链接 core，
+     * 插件直接写自己的方法表单例会与宿主不一致。
+     */
+    virtual QList<ls::EventMethodSpec> eventMethods(const QString &typeId) const
+    {
+        Q_UNUSED(typeId);
+        return {};
+    }
+
+    /**
+     * 该事件类型的默认触发内容（方法 + 参数）。
+     * 插件可按设备协议预置（如 Modbus TCP 的从机地址、功能码、起始地址等）。
+     */
+    virtual ls::EventPayload defaultEventPayload(const QString &typeId) const
+    {
+        Q_UNUSED(typeId);
+        return ls::EventPayload();
     }
 };
 

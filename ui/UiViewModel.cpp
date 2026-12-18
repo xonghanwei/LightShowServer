@@ -1,5 +1,6 @@
 #include "UiViewModel.h"
 
+#include "lightshow/EventMethod.h"
 #include "lightshow/Registry.h"
 #include "lightshow/Settings.h"
 #include "lightshow/Timeline.h"
@@ -1316,13 +1317,16 @@ bool UiViewModel::addEvent(const QString &queueId, const QString &typeId, double
         return false;
     }
     const QString id = uniqueEventId(cardIdOf(typeId));
-    ls::UiVisualSpec ui = ls::ShowTypeRegistry::instance().descriptor(typeId).eventUi;
+    const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
+    ls::UiVisualSpec ui = descriptor.eventUi;
     ui.id = id;
     ui.name = ui.name.isEmpty() ? typeId : ui.name;
     event->setUiSpec(ui);
     event->setId(id);
     event->setName(ui.name);
     event->setTriggerTimeMs(qMax<qint64>(qint64(0), static_cast<qint64>(timeMs)));
+    // 插件预置的默认触发内容（方法 + 协议参数，如 Modbus 起始地址与寄存器数据）。
+    event->setPayload(descriptor.defaultPayload);
 
     ls::IQueue *queue = m_app.findQueueObject(queueId);
     if (queue->addEvent(event.get()) != ls::Ok) {
@@ -1421,10 +1425,17 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
     if (keys.isEmpty())
         keys = { QStringLiteral("timeMs"), QStringLiteral("name") };
     // 事件方法相关属性：只有事件真的用到时才列出来。
+    ls::EventMethodSpec methodSpec;
     if (event) {
         const ls::EventPayload payload = event->payload();
-        if (!payload.method.isEmpty())
+        if (!payload.method.isEmpty()) {
             keys.append(QStringLiteral("method"));
+            // 方法参数（协议级配置，如 Modbus 起始地址、寄存器数据）：
+            // 按方法表里的参数 schema 列出，值取自事件 payload 的参数。
+            methodSpec = ls::EventMethodRegistry::instance().find(typeId, payload.method);
+            for (auto it = methodSpec.params.cbegin(); it != methodSpec.params.cend(); ++it)
+                keys.append(QStringLiteral("params.%1").arg(it.key()));
+        }
         if (payload.methodSlot != 0)
             keys.append(QStringLiteral("methodSlot"));
         if (payload.delayMs != 0)
@@ -1434,7 +1445,15 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
     for (const QString &key : keys) {
         QVariantMap field;
         field.insert(QStringLiteral("key"), key);
-        field.insert(QStringLiteral("label"), eventFieldLabel(key));
+        QString label = eventFieldLabel(key);
+        if (key.startsWith(QStringLiteral("params."))) {
+            // 参数显示名由方法定义给出（插件按协议写，如「起始地址」）。
+            const QString paramName = key.mid(7);
+            const QString paramLabel = methodSpec.params.value(paramName).toMap()
+                                          .value(QStringLiteral("label")).toString();
+            label = paramLabel.isEmpty() ? eventFieldLabel(paramName) : paramLabel;
+        }
+        field.insert(QStringLiteral("label"), label);
         // 触发时间按时间轴时刻填写：输入框给出 HH:mm:ss 占位提示。
         field.insert(QStringLiteral("type"),
                     key == QStringLiteral("timeMs") ? QStringLiteral("time")
@@ -1476,6 +1495,10 @@ QVariant UiViewModel::eventProperty(const QString &queueId, const QString &event
     const QVariantMap payload = eventPayloadFields(event->payload());
     if (payload.contains(field))
         return payload.value(field);
+
+    // 方法参数（协议级配置）：从 payload.params 里取。
+    if (field.startsWith(QStringLiteral("params.")))
+        return event->payload().params.value(field.mid(7));
 
     const QVariantMap ui = event->uiSnapshot().toJson().toVariantMap();
     return ui.value(field);
@@ -1539,6 +1562,23 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
             payloadChanged = true;
         } else if (key == QStringLiteral("delayMs")) {
             payload.delayMs = value.toInt();
+            payloadChanged = true;
+        } else if (key.startsWith(QStringLiteral("params."))) {
+            // 方法参数（协议级配置）：按方法参数 schema 转成数值再存。
+            const QString paramName = key.mid(7);
+            const ls::EventMethodSpec spec = ls::EventMethodRegistry::instance()
+                                                 .find(event->typeId(), payload.method);
+            const QVariantMap paramDef = spec.params.value(paramName).toMap();
+            QVariant stored = value;
+            if (paramDef.value(QStringLiteral("type")).toString()
+                    == QStringLiteral("int")) {
+                bool ok = false;
+                const int intValue = value.toString().toInt(&ok);
+                if (!ok)
+                    continue;
+                stored = intValue;
+            }
+            payload.params.insert(paramName, stored);
             payloadChanged = true;
         } else {
             uiObject.insert(key, QJsonValue::fromVariant(value));

@@ -531,8 +531,12 @@ CommandResult ModbusGateway::submit(const CommandRequest &request)
         }
     }
 
+    // 起始地址：协议级配置（request.address）优先，否则用点位地址。
+    const quint16 address = request.address >= 0
+                                ? static_cast<quint16>(request.address)
+                                : static_cast<quint16>(point->address);
     m_lastFrame = buildModbusTcpFrame(m_transactionId, static_cast<quint8>(m_spec.table.slaveId),
-                                      fc, static_cast<quint16>(point->address), valueOrCount, registers);
+                                      fc, address, valueOrCount, registers);
     if (m_adapter && !m_adapter->send(m_lastFrame)) {
         result.code = GwGatewayUnavailable;
         return result;

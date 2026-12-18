@@ -54,6 +54,7 @@ struct ShowTypeDescriptor {
     QString category;               // 事件分类：UI 按此分组（每个分类一个页签），空表示未分类
     UiVisualSpec queueUi;
     UiVisualSpec eventUi;
+    EventPayload defaultPayload;    // 默认触发内容：插件按协议预置（方法 + 参数）
     bool valid() const { return !id.isEmpty() && queueFactory && eventFactory; }
 };
 

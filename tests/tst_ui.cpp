@@ -1,5 +1,7 @@
 #include "UiViewModel.h"
 
+#include "lightshow/ComponentPlugin.h"
+
 #include <QColor>
 #include <QDir>
 #include <QJsonDocument>
@@ -58,6 +60,7 @@ private slots:
     void redundancyCardDoesNotOverwriteConfigOnStartup();
     void redundancyCardShowsRoleAndThreshold();
     void queueTrackUsesAbsoluteTime();
+    void avPlaybackEventProperties();
     void queueSliderDragToEndSyncsTimeline();
 
 private:
@@ -3097,6 +3100,52 @@ void TestUi::queueTrackUsesAbsoluteTime()
     QVERIFY2(qAbs(trackX - offset) < 2.0,
              qPrintable(QStringLiteral("队列滑块与时间轴视口未对齐: %1 / %2")
                             .arg(trackX).arg(offset)));
+}
+
+/**
+ * 事件卡片的触发内容按 Modbus TCP 格式配置：
+ * 卡片预置方法与起始地址（= guid），属性页能列出并编辑这些协议参数。
+ */
+void TestUi::avPlaybackEventProperties()
+{
+    QString error;
+    QCOMPARE(ls::EventPluginManager::instance().loadFile(LS_AV_PLAYBACK_PLUGIN_PATH, &error), 1);
+
+    QVERIFY(m_viewModel->newProject(QStringLiteral("Modbus 触发内容")));
+    QVERIFY(m_viewModel->addQueue(QStringLiteral("av")));
+    const QString queueId = m_viewModel->queues().last().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QVERIFY(!queueId.isEmpty());
+    QVERIFY(m_viewModel->canAddEvent(queueId, QStringLiteral("av.g01.loadfile")));
+    QVERIFY(m_viewModel->addEvent(queueId, QStringLiteral("av.g01.loadfile"), 0));
+    const QString eventId = m_viewModel->queues().last().toMap()
+                                .value(QStringLiteral("events")).toList().first().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QVERIFY(!eventId.isEmpty());
+    QTest::qWait(200);
+
+    // 属性页字段里要能看到 Modbus 触发内容：方法 + 起始地址 + 寄存器数据。
+    const QVariantList fields = m_viewModel->eventFields(queueId, eventId);
+    QStringList keys;
+    for (const QVariant &entry : fields)
+        keys.append(entry.toMap().value(QStringLiteral("key")).toString());
+    QVERIFY(keys.contains(QStringLiteral("method")));
+    QVERIFY2(keys.contains(QStringLiteral("params.address")), qPrintable(keys.join(QLatin1Char(','))));
+    QVERIFY(keys.contains(QStringLiteral("params.value")));
+
+    // 起始地址默认按 guid 预置（av.g01 → 1），寄存器数据待填。
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("method")).toString(),
+             QStringLiteral("writeCommand"));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toInt(), 1);
+
+    // 改寄存器数据后能存回去。
+    QVariantMap changes;
+    changes.insert(QStringLiteral("params.value"), 258);
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, changes));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.value")).toInt(), 258);
+
+    // 卸载插件，恢复干净状态（不影响后续用例）。
+    ls::EventPluginManager::instance().clear();
 }
 
 /**

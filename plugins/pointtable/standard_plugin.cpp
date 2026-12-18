@@ -63,9 +63,12 @@ ControlPointTable makeStandardTable()
     table.timeoutMs = 1000;
     table.intervalMs = 5000;
 
+    // 方法槽位点：内置类型与插件提供的类型都算进来
+    // （buildAllMethodPointTables 会带上插件注册的方法）。
     const ls::EventMethodRegistry &registry = ls::EventMethodRegistry::instance();
-    for (const QString &typeId : ls::eventMethodTypeIds())
-        ls::mergeControlPointTable(&table, registry.buildMethodPointTable(typeId), true);
+    const QHash<QString, ControlPointTable> methodTables = registry.buildAllMethodPointTables();
+    for (auto it = methodTables.constBegin(); it != methodTables.constEnd(); ++it)
+        ls::mergeControlPointTable(&table, it.value(), true);
 
     // 音视频
     add(table, ao(QStringLiteral("av.player.fileNameLen"), 10));
@@ -77,6 +80,12 @@ ControlPointTable makeStandardTable()
     add(table, doPoint(QStringLiteral("av.player.loop"), 4));
     add(table, ao(QStringLiteral("av.player.seekMs"), 0, 1.0, IoDataType::U32));
     add(table, ao(QStringLiteral("av.player.volume"), 2, 0.01));
+
+    // 音视频播放命令寄存器：起始地址 = 事件 guid（1~16）。
+    // 事件按 Modbus TCP 写单个寄存器（FC16）下发，数据即事件参数值。
+    for (int guid = 1; guid <= 16; ++guid) {
+        add(table, ao(QStringLiteral("av.cmd.g%1").arg(guid, 2, 10, QChar('0')), guid));
+    }
 
     // 电源
     add(table, doPoint(QStringLiteral("power.all.on"), 200));

@@ -37,6 +37,10 @@ struct PointBinding {
     PointAction action = PointAction::Write;
     QString valueExpr;
     BindingValueType valueType = BindingValueType::Numeric;
+    /** 寄存器地址来自参数（如 "params.address"）：协议级配置可改写 Modbus 起始地址。 */
+    QString addressExpr;
+    /** 按 FC16（写多个寄存器）下发：即使只写 1 个寄存器也用 0x10，与设备协议一致。 */
+    bool blockWrite = false;
 
     QString resolvePointName(const QVariantMap &params) const;
 };
@@ -48,6 +52,7 @@ struct EventMethodSpec {
     QString displayName;
     int slot = 0;                   // 1~200，事件内的方法槽位号
     bool reserved = false;          // true=固定/扩展预留槽，仅提供方法触发点
+    bool withoutTriggerPoint = false; // true=不追加槽位触发点（协议级方法自己就是触发动作）
     QVariantMap params;             // 参数名 -> {type,required,min,max,default,unit}
     QList<PointBinding> bindings;
 
@@ -78,8 +83,14 @@ public:
     /** 校验参数必填项与范围；非法返回 GwBadFrame(4001)。 */
     int validateParams(const EventMethodSpec &spec, const QVariantMap &params) const;
 
+    /** 所有已注册方法的类型 id（内置类型 + 插件提供的类型）。 */
+    QStringList typesWithMethods() const;
+
     /** 注册 docs/04 方法表，并把剩余槽位填充为固定预留/扩展预留。 */
     void registerBuiltins();
+
+    /** 为某个事件类型补齐 200 个方法槽位（插件提供的方法也走这里）。 */
+    void fillSlotsFor(const QString &typeId);
 
 private:
     EventMethodRegistry() { registerBuiltins(); }

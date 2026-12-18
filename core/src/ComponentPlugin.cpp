@@ -204,6 +204,8 @@ bool EventPluginManager::loadFile(const QString &path, QString *error)
         descriptor.queueUi.elementType = QStringLiteral("queue");
         descriptor.queueUi.typeId = typeId;
         descriptor.propertySchema = componentPropertySchema(typeId);
+        // 插件按协议预置的默认触发内容（方法 + 参数）。
+        descriptor.defaultPayload = plugin->defaultEventPayload(typeId);
         // 对象由宿主 core 创建：插件 DLL 与宿主各自静态链接 core，若插件内实例化，
         // 其方法会引用插件自己的注册表副本，导致兼容性与单例状态不一致。
         descriptor.eventFactory = [typeId, ui]() -> std::unique_ptr<IEvent> {
@@ -216,6 +218,16 @@ bool EventPluginManager::loadFile(const QString &path, QString *error)
         };
         registry.registerType(descriptor);
         entry->registeredTypeIds.append(typeId);
+
+        // 插件提供的方法：由宿主注册进方法表（插件与宿主各持一份 core 单例，
+        // 插件自己注册会写进副本，宿主查不到）。
+        const QList<ls::EventMethodSpec> methods = plugin->eventMethods(typeId);
+        if (!methods.isEmpty()) {
+            ls::EventMethodRegistry &methodRegistry = ls::EventMethodRegistry::instance();
+            for (const ls::EventMethodSpec &spec : methods)
+                methodRegistry.registerMethod(typeId, spec);
+            methodRegistry.fillSlotsFor(typeId);
+        }
 
         // 插件声明的兼容队列：把该事件类型补进对应队列的可接受事件集合，
         // 插件事件卡片才能直接拖进这些队列（如内置的「音视频播放」）。

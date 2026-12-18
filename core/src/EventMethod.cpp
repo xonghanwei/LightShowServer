@@ -67,13 +67,16 @@ int nextMethodSlot()
 }
 
 PointBinding bind(const QString &pointName, PointAction action, const QString &valueExpr,
-                  BindingValueType valueType = BindingValueType::Numeric)
+                  BindingValueType valueType = BindingValueType::Numeric,
+                  const QString &addressExpr = QString(), bool blockWrite = false)
 {
     PointBinding b;
     b.pointName = pointName;
     b.action = action;
     b.valueExpr = valueExpr;
     b.valueType = valueType;
+    b.addressExpr = addressExpr;
+    b.blockWrite = blockWrite;
     return b;
 }
 
@@ -700,6 +703,12 @@ EventMethodRegistry &EventMethodRegistry::instance()
     return registry;
 }
 
+void EventMethodRegistry::fillSlotsFor(const QString &typeId)
+{
+    // 插件提供的方法也走同一套槽位规则：未占用的槽位填固定/扩展预留。
+    fillAllSlots(*this, typeId);
+}
+
 void EventMethodRegistry::registerMethod(const QString &typeId, const EventMethodSpec &spec)
 {
     if (typeId.isEmpty() || spec.method.isEmpty())
@@ -728,7 +737,8 @@ void EventMethodRegistry::registerMethod(const QString &typeId, const EventMetho
     for (const PointBinding &binding : normalized.bindings) {
         if (binding.pointName == triggerName) { hasTrigger = true; break; }
     }
-    if (!hasTrigger)
+    // 协议级方法（如直接写 Modbus 寄存器）本身就是触发动作，不再追加槽位触发点。
+    if (!hasTrigger && !normalized.withoutTriggerPoint)
         normalized.bindings.append(methodTriggerBinding(typeId, slot));
     if (!normalized.isValid())
         return;
@@ -750,6 +760,11 @@ bool EventMethodRegistry::contains(const QString &typeId, const QString &method)
             return true;
     }
     return false;
+}
+
+QStringList EventMethodRegistry::typesWithMethods() const
+{
+    return m_methods.keys();
 }
 
 QStringList EventMethodRegistry::methods(const QString &typeId) const
@@ -811,6 +826,11 @@ QHash<QString, ControlPointTable> EventMethodRegistry::buildAllMethodPointTables
     QHash<QString, ControlPointTable> tables;
     for (const QString &typeId : eventMethodTypeIds())
         tables.insert(typeId, buildMethodPointTable(typeId));
+    // 插件提供的类型同样有方法表（方法由宿主注册），点位表一并生成。
+    for (const QString &typeId : typesWithMethods()) {
+        if (!tables.contains(typeId))
+            tables.insert(typeId, buildMethodPointTable(typeId));
+    }
     return tables;
 }
 
@@ -1090,6 +1110,15 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
         request.gatewayId = m_gateway->id();
         request.point = pointName;
         request.action = binding.action;
+        // 协议级地址：起始地址来自参数（如 params.address），覆盖点位地址。
+        if (!binding.addressExpr.isEmpty()) {
+            bool ok = false;
+            const QVariant addressValue = evaluateNumericExpr(binding.addressExpr, effective, &ok);
+            const double address = addressValue.toDouble(&ok);
+            if (!ok)
+                return GwBadFrame;
+            request.address = qMax(0, qRound(address));
+        }
         if (binding.action != PointAction::Read) {
             bool ok = false;
             const QVariant evaluated = evaluateNumericExpr(binding.valueExpr, effective, &ok);
@@ -1099,6 +1128,9 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
             if (!ok)
                 return GwBadFrame;
             request.value = engineering;
+            // 块写（FC16）：单寄存器也按写多个寄存器下发，与设备协议一致。
+            if (binding.blockWrite)
+                request.registers.append(static_cast<quint16>(qBound(0.0, engineering, 65535.0)));
         }
         CommandResult command = m_gateway->submit(request);
         commands.append(command);

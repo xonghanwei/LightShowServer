@@ -30,7 +30,9 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOUND)
         ${CMAKE_SOURCE_DIR}/ui/UiViewModel.h
     )
     target_include_directories(tst_ui PRIVATE ${CMAKE_SOURCE_DIR}/ui)
-    target_compile_definitions(tst_ui PRIVATE LS_QML_DIR="${CMAKE_SOURCE_DIR}/ui/qml")
+    target_compile_definitions(tst_ui PRIVATE LS_QML_DIR="${CMAKE_SOURCE_DIR}/ui/qml"
+                                            LS_AV_PLAYBACK_PLUGIN_PATH="$<TARGET_FILE:ls_events_av_playback>")
+    add_dependencies(tst_ui ls_events_av_playback)
     target_link_libraries(tst_ui PRIVATE
         LightShowCore Qt6::Test Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
     add_test(NAME tst_ui COMMAND tst_ui)

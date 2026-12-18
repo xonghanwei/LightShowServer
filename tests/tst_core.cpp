@@ -45,6 +45,7 @@ private slots:
     void eventQueueUiInterface();
     void eventQueuePlugins();
     void avPlaybackEventCards();
+    void avPlaybackModbusFrame();
     void projectRoundTrip();
     void applicationSaveRoundTrip();
     void loadSkipsUnregisteredQueues();
@@ -1378,6 +1379,60 @@ void TestCore::avPlaybackEventCards()
     // 恢复加载，避免影响后续项目加载用例（队列插件全程未动）。
     QVERIFY2(eventPlugins.loadFile(LS_EVENT_PLUGIN_PATH, &error), qPrintable(error));
     QVERIFY(queuePlugins.pluginIds().contains(QStringLiteral("ls-queues-demo")));
+}
+
+/**
+ * 音视频播放事件卡片按 Modbus TCP 帧配置触发内容：
+ * 帧头 00 00 00 00 00 06 | 从机地址 01 | 功能码 10 | 起始地址（= guid）
+ * | 寄存器数量 00 01 | 寄存器长度 01 | 寄存器数据（参数值）。
+ */
+void TestCore::avPlaybackModbusFrame()
+{
+    QString error;
+    QVERIFY2(ls::EventPluginManager::instance().loadFile(LS_AV_PLAYBACK_PLUGIN_PATH, &error),
+             qPrintable(error));
+
+    // 宿主的方法表里应有该卡片的方法（插件提供，由宿主注册）。
+    const ls::EventMethodSpec spec =
+        ls::EventMethodRegistry::instance().find(QStringLiteral("av.g03.play"),
+                                                 QStringLiteral("writeCommand"));
+    QVERIFY(spec.isValid());
+    QCOMPARE(spec.slot, 1);
+    QVERIFY(spec.params.contains(QStringLiteral("address")));
+    QVERIFY(spec.params.contains(QStringLiteral("value")));
+
+    // 网关点表：音视频命令寄存器（起始地址 = guid）。
+    QVector<ls::ControlPointSpec> points;
+    for (int guid = 1; guid <= 16; ++guid) {
+        points << aoPoint(QStringLiteral("av.cmd.g%1").arg(guid, 2, 10, QChar('0')), guid);
+    }
+    ls::ModbusGateway gateway;
+    gateway.applySpec(gatewayWithPoints(points));
+    QVERIFY(gateway.open());
+    ls::EventMethodExecutor executor(&gateway, gateway.pointTable());
+
+    ls::EventPayload payload;
+    payload.method = QStringLiteral("writeCommand");
+    payload.params.insert(QStringLiteral("address"), 3);
+    payload.params.insert(QStringLiteral("value"), 258);
+    const ls::EventExecutionResult result =
+        executor.execute(QStringLiteral("av.g03.play"), payload);
+    QCOMPARE(result.code, int(ls::Ok));
+    QCOMPARE(result.commands.size(), qsizetype(1));
+
+    const QByteArray &frame = result.commands.first().frame;
+    QCOMPARE(quint8(frame.at(6)), quint8(0x01));   // 从机地址
+    QCOMPARE(quint8(frame.at(7)), quint8(0x10));   // 功能码 16（写多个寄存器）
+    QCOMPARE(be16At(frame, 8), quint16(3));       // 起始地址 = guid
+    QCOMPARE(be16At(frame, 10), quint16(1));       // 寄存器数量
+    // 字节数字段 = 2 × 寄存器数 = 2^1 = 2（表格里的「寄存器长度 2^N = 01」）。
+    QCOMPARE(quint8(frame.at(12)), quint8(2));
+    QCOMPARE(be16At(frame, 13), quint16(258));     // 寄存器数据
+    QCOMPARE(frame.size(), 15);                    // 帧头 6 + 地址 1 + 功能码 1 + 地址 2 + 数量 2 + 字节数 1 + 数据 2
+
+    ls::EventPluginManager::instance().clear();
+    QVERIFY2(ls::EventPluginManager::instance().loadFile(LS_EVENT_PLUGIN_PATH, &error),
+             qPrintable(error));
 }
 
 void TestCore::projectRoundTrip()
