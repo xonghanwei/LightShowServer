@@ -1346,32 +1346,32 @@ QVariantList UiViewModel::eventFields(const QString &typeId) const
 {
     // 事件属性页字段来自事件类型的属性 schema：
     // 只列事件自身的属性，UI 接口属性不进属性页。
+    // 颜色不在属性页里显示；触发时间是事件的关键信息，放在第一个字段。
     // 字段按 {key, label, type, options} 输出，属性页与项目属性页用同一套渲染。
     const ls::ShowTypeDescriptor descriptor = ls::ShowTypeRegistry::instance().descriptor(typeId);
-    QVariantList fields;
+    QStringList keys;
     const QJsonArray schemaFields = descriptor.propertySchema.value(QStringLiteral("fields")).toArray();
     for (const QJsonValue &value : schemaFields) {
         const QString key = value.toString();
-        if (key.isEmpty())
+        if (key.isEmpty() || key == QStringLiteral("color"))
             continue;
+        // 触发时间排最前：它决定事件何时触发。
+        if (key == QStringLiteral("timeMs"))
+            keys.prepend(key);
+        else
+            keys.append(key);
+    }
+    if (keys.isEmpty()) {
+        keys = { QStringLiteral("timeMs"), QStringLiteral("name") };
+    }
+    QVariantList fields;
+    for (const QString &key : keys) {
         QVariantMap field;
         field.insert(QStringLiteral("key"), key);
         field.insert(QStringLiteral("label"), eventFieldLabel(key));
         field.insert(QStringLiteral("type"), QStringLiteral("text"));
         field.insert(QStringLiteral("options"), QVariantList());
         fields.append(field);
-    }
-    if (fields.isEmpty()) {
-        const QStringList fallback = { QStringLiteral("name"), QStringLiteral("color"),
-                                      QStringLiteral("timeMs") };
-        for (const QString &key : fallback) {
-            QVariantMap field;
-            field.insert(QStringLiteral("key"), key);
-            field.insert(QStringLiteral("label"), eventFieldLabel(key));
-            field.insert(QStringLiteral("type"), QStringLiteral("text"));
-            field.insert(QStringLiteral("options"), QVariantList());
-            fields.append(field);
-        }
     }
     return fields;
 }

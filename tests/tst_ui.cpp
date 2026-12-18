@@ -246,15 +246,24 @@ void TestUi::queueAndEventInteractions()
     // 字段按事件类型的 schema 生成：只有事件自身的属性，不含 UI 接口属性。
     const QVariantList fieldList = propertiesDialog->property("fields").toList();
     QVERIFY(!fieldList.isEmpty());
+    QStringList fieldKeys;
     for (const QVariant &entry : fieldList) {
         const QString key = entry.toMap().value(QStringLiteral("key")).toString();
+        fieldKeys.append(key);
         QVERIFY2(!key.startsWith(QStringLiteral("background"))
                      && key != QStringLiteral("borderColor")
                      && key != QStringLiteral("fontSize")
                      && key != QStringLiteral("widthPx")
                      && key != QStringLiteral("xPx"),
                  qPrintable(QStringLiteral("事件属性页不该出现 UI 接口属性: %1").arg(key)));
+        // 颜色不在事件属性页里显示。
+        QVERIFY2(key != QStringLiteral("color"),
+                 "事件属性页不该显示颜色字段");
     }
+    // 触发时间是事件的关键信息，必须显示且排在最前。
+    QVERIFY2(fieldKeys.contains(QStringLiteral("timeMs")),
+             "事件属性页必须显示触发时间");
+    QCOMPARE(fieldKeys.first(), QStringLiteral("timeMs"));
 
     QObject *fieldsRepeater = propertiesDialog->findChild<QObject *>(
         QStringLiteral("eventFieldsRepeater"));
