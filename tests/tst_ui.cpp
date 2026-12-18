@@ -267,9 +267,12 @@ void TestUi::queueAndEventInteractions()
     QVERIFY2(fieldKeys.contains(QStringLiteral("timeMs")),
              "事件属性页必须显示触发时间");
     QCOMPARE(fieldKeys.first(), QStringLiteral("timeMs"));
-    // 事件标识（只读）也要列出来：页面要能看清当前编辑的是哪个事件。
-    QVERIFY2(fieldKeys.contains(QStringLiteral("id")), "事件属性页缺少事件 ID");
-    QVERIFY2(fieldKeys.contains(QStringLiteral("typeId")), "事件属性页缺少事件类型");
+    // 事件标识（GUID 与事件类型）移到页面顶部，与「使能」「可触发」各占一行，
+    // 不再混在属性字段里。
+    QVERIFY(!fieldKeys.contains(QStringLiteral("id")));
+    QVERIFY(!fieldKeys.contains(QStringLiteral("typeId")));
+    QVERIFY(propertiesDialog->findChild<QObject *>(QStringLiteral("eventGuidText")) != nullptr);
+    QVERIFY(propertiesDialog->findChild<QObject *>(QStringLiteral("eventTypeIdText")) != nullptr);
 
     QObject *fieldsRepeater = propertiesDialog->findChild<QObject *>(
         QStringLiteral("eventFieldsRepeater"));

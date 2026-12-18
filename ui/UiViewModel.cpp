@@ -1551,19 +1551,8 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
         field.insert(QStringLiteral("placeholder"), placeholder);
         fields.append(field);
     }
-    // 事件标识：只读，让页面能看清当前编辑的是哪个事件。
-    QVariantMap idField;
-    idField.insert(QStringLiteral("key"), QStringLiteral("id"));
-    idField.insert(QStringLiteral("label"), eventFieldLabel(QStringLiteral("id")));
-    idField.insert(QStringLiteral("type"), QStringLiteral("readonly"));
-    idField.insert(QStringLiteral("options"), QVariantList());
-    fields.append(idField);
-    QVariantMap typeField;
-    typeField.insert(QStringLiteral("key"), QStringLiteral("typeId"));
-    typeField.insert(QStringLiteral("label"), eventFieldLabel(QStringLiteral("typeId")));
-    typeField.insert(QStringLiteral("type"), QStringLiteral("readonly"));
-    typeField.insert(QStringLiteral("options"), QVariantList());
-    fields.append(typeField);
+    // 事件标识（GUID 与事件类型）不在字段列表里：属性页把它们放在顶部，
+    // 与「使能」「可触发」各占一行（页面单独渲染）。
     return fields;
 }
 

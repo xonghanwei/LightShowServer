@@ -240,7 +240,22 @@ Window {
                 checked: root.enabledValue
                 onToggled: root.enabledValue = checked
             }
-            Item { Layout.fillWidth: true }
+            // 事件 GUID：与「使能」同一行（只读标识）。
+            Text {
+                text: qsTr("事件 GUID")
+                color: "#555555"
+                font.pixelSize: 12
+            }
+            Text {
+                objectName: "eventGuidText"
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                text: root.controller
+                    ? String(root.controller.eventProperty(root.queueId, root.eventId, "id")) : ""
+                color: "#8C8C8C"
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
         }
 
         RowLayout {
@@ -260,7 +275,22 @@ Window {
                 checked: root.triggerableValue
                 onToggled: root.triggerableValue = checked
             }
-            Item { Layout.fillWidth: true }
+            // 事件类型：与「可触发」同一行（只读标识）。
+            Text {
+                text: qsTr("事件类型")
+                color: "#555555"
+                font.pixelSize: 12
+            }
+            Text {
+                objectName: "eventTypeIdText"
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                text: root.controller
+                    ? String(root.controller.eventProperty(root.queueId, root.eventId, "typeId")) : ""
+                color: "#8C8C8C"
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
         }
 
         // 触发时间：单独一行。左边输入时间轴时刻，右边同步显示换算出的毫秒码；
