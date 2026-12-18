@@ -31,9 +31,8 @@ public:
         ls::UiVisualSpec ui = ls::defaultEventUi(typeId);
         ui.name = QStringLiteral("自定义演示事件");
         ui.color = QColor(QStringLiteral("#7B1FA2"));
-        ui.background = QColor(QStringLiteral("#F3E5F5"));
-        ui.borderColor = QColor(QStringLiteral("#6A1B9A"));
-        ui.textColor = QColor(QStringLiteral("#FFFFFF"));
+        // 背景、边框、文字沿用默认约定（白底、淡灰边框、深色文字）：
+        // 未选中时事件卡片就是用 borderColor 画外框、用 textColor 画文字。
         ui.sizePx = QSizeF(150.0, 44.0);
         ui.shape = ls::UiShape::RoundedRect;
         ui.radiusPx = 8;

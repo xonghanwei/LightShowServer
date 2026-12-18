@@ -1384,6 +1384,12 @@ void TestCore::avPlaybackEventCards()
         cardIds.insert(cardId);
         // 起始地址从 01 起顺序分配（与卡片 id 无关）。
         QCOMPARE(descriptor.defaultPayload.params.value(QStringLiteral("address")).toInt(), i + 1);
+        // 配色沿用默认约定：白底、淡灰边框、深色文字
+        // （未选中时事件卡片用 borderColor 画外框、用 textColor 画文字）。
+        QCOMPARE(descriptor.eventUi.background.name(), QStringLiteral("#ffffff"));
+        QCOMPARE(descriptor.eventUi.textColor.name(), QStringLiteral("#222222"));
+        QVERIFY2(descriptor.eventUi.borderColor.name() != QStringLiteral("#2f6fbf"),
+                 "未选中时的事件卡片外框不应是蓝色");
     }
 
     // 卡片可放进内置的「音视频播放」队列。

@@ -334,12 +334,13 @@ public:
         ls::UiVisualSpec ui = ls::defaultEventUi(typeId);
         const AvPlaybackCard *card = cardOf(typeId);
         ui.name = card ? QString::fromUtf8(card->name) : typeId;
-        // 卡片 id（guid）：标准全局唯一 ID，补卡片也不会重复。
+        // 卡片 id 按 guid 配置：标准全局唯一 ID，补卡片也不会重复。
         ui.id = card ? QString::fromLatin1(card->cardId) : typeId;
+        // 主色（类型标签、选中态用队列色，这里只作默认主色）。
         ui.color = QColor(QStringLiteral("#4A90E2"));
-        ui.background = QColor(QStringLiteral("#EAF2FB"));
-        ui.borderColor = QColor(QStringLiteral("#2F6FBF"));
-        ui.textColor = QColor(QStringLiteral("#FFFFFF"));
+        // 背景、边框、文字沿用默认约定：白底、淡灰边框、深色文字。
+        // 未选中时事件卡片就是用 borderColor 画外框、用 textColor 画文字，
+        // 这里给成白字/蓝框会与其它事件卡片不一致（白字看不清、外框一直蓝）。
         ui.sizePx = QSizeF(150.0, 44.0);
         ui.shape = ls::UiShape::RoundedRect;
         ui.radiusPx = 6;
