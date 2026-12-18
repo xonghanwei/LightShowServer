@@ -29,6 +29,8 @@ struct ProjectMeta {
     qint64 durationMs = 86400000; // 24h
     qint64 showStartMs = -1;     // 开始表演时间（当日 0 点起的毫秒，-1 表示未设置）
     qint64 showEndMs = -1;       // 结束表演时间（同上）
+    /** 事件是否必须落在表演时间范围内：默认不约束，事件可在 24 小时轴上自由摆放。 */
+    bool constrainEventsToShowWindow = false;
     /** 属性 schema 中未映射到上面固定字段的属性（key → 文本值）。 */
     QMap<QString, QString> extraProperties;
 };

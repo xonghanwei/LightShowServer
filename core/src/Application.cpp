@@ -1260,9 +1260,41 @@ void ShowApplication::setProjectProperties(const QVariantMap &changes)
         const qint64 newShowStartMs = m_project->meta.showStartMs;
         if (oldShowStartMs < 0 && newShowStartMs >= 0)
             shiftEventTimesToShowStart(newShowStartMs);
+        // 打开「事件限制在表演时间内」：已有事件一并拉回表演区间。
+        if (m_project->meta.constrainEventsToShowWindow)
+            clampEventTimesToShowWindow();
         syncShowWindowToQueues();
         emit statusChanged();
     }
+}
+
+void ShowApplication::clampEventTimesToShowWindow()
+{
+    if (!m_project)
+        return;
+    const qint64 startMs = m_project->meta.showStartMs;
+    const qint64 endMs = m_project->meta.showEndMs;
+    if (startMs < 0 || endMs <= startMs)
+        return; // 表演区间没设好：不约束
+    const qint64 span = endMs - startMs;
+    bool changed = false;
+    for (auto &runtime : m_runtimes) {
+        IQueue *queue = runtime ? runtime->queue() : nullptr;
+        if (!queue)
+            continue;
+        const QList<IEvent *> events = queue->events();
+        for (IEvent *event : events) {
+            if (!event)
+                continue;
+            const qint64 relative = qBound<qint64>(0, event->triggerTimeMs(), span);
+            if (relative != event->triggerTimeMs()) {
+                event->setTriggerTimeMs(relative);
+                changed = true;
+            }
+        }
+    }
+    if (changed)
+        emit logMessage(1, QStringLiteral("事件已限制在表演时间范围内"));
 }
 
 void ShowApplication::setProjectUi(const UiVisualSpec &spec)

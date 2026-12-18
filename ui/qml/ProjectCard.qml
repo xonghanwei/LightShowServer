@@ -48,6 +48,8 @@ Rectangle {
         if (value === undefined || value === null || value === "")
             return field.key === "name" ? qsTr("未命名") : qsTr("未设置")
         const text = String(value)
+        if (field.type === "check")
+            return text === "true" ? qsTr("是") : qsTr("否")
         if (field.type === "choice") {
             const options = field.options || []
             for (let i = 0; i < options.length; ++i) {

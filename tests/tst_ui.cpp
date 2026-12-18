@@ -3002,6 +3002,56 @@ void TestUi::queueTrackUsesAbsoluteTime()
     QVERIFY(timeText != nullptr);
     QCOMPARE(timeText->property("text").toString(), QStringLiteral("20:30:00"));
 
+    // 事件卡片在 24 小时轴上自由摆放：早于表演开始的时刻也要能放
+    // （相对演出起点的毫秒码允许为负，不是刻意限制在表演时间内）。
+    QVariant relative;
+    QVERIFY(QMetaObject::invokeMethod(panel, "absoluteToRelativeMs",
+                                      Q_RETURN_ARG(QVariant, relative),
+                                      Q_ARG(QVariant, 3600000.0)));
+    QCOMPARE(relative.toLongLong(),
+             3600000LL - (19 * 3600000LL + 30 * 60000LL));
+    QVERIFY2(relative.toLongLong() < 0, "早于演出开始的时刻应得到负的相对码");
+
+    // 负的相对码能落库，且卡片上显示的是时间轴上的绝对时刻。
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId,
+                                            QVariantMap { { QStringLiteral("timeMs"), -1800000LL } }));
+    QTest::qWait(200);
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
+             -1800000LL);
+    const QVariantMap moved = m_viewModel->queues().first().toMap()
+                                   .value(QStringLiteral("events")).toList().first().toMap();
+    QCOMPARE(moved.value(QStringLiteral("absoluteTimeMs")).toLongLong(),
+             19 * 3600000LL + 30 * 60000LL - 1800000LL);
+
+    // 「事件限制在表演时间内」：开启后事件必须落在表演区间内；关掉就自由摆放。
+    QVariantMap constraint;
+    constraint.insert(QStringLiteral("constrainEventsToShowWindow"), QStringLiteral("true"));
+    QVERIFY(m_viewModel->setProjectProperties(constraint));
+    QTest::qWait(200);
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId,
+                                            QVariantMap { { QStringLiteral("timeMs"), -3600000LL } }));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
+             0LL);
+    QCOMPARE(m_viewModel->projectProperty(QStringLiteral("constrainEventsToShowWindow")).toString(),
+             QStringLiteral("true"));
+    QCOMPARE(panel->property("constrainEventsToShowWindow").toBool(), true);
+    // 约束下拖动也被夹在区间内（绝对时刻夹进表演区间）。
+    QVariant constrained;
+    QVERIFY(QMetaObject::invokeMethod(panel, "constrainAbsoluteMs",
+                                      Q_RETURN_ARG(QVariant, constrained),
+                                      Q_ARG(QVariant, 3600000.0)));
+    QCOMPARE(constrained.toLongLong(),
+             19 * 3600000LL + 30 * 60000LL);
+    // 关掉约束：事件可以放到表演区间之外。
+    QVariantMap unconstraint;
+    unconstraint.insert(QStringLiteral("constrainEventsToShowWindow"), QStringLiteral("false"));
+    QVERIFY(m_viewModel->setProjectProperties(unconstraint));
+    QTest::qWait(200);
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId,
+                                            QVariantMap { { QStringLiteral("timeMs"), -3600000LL } }));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
+             -3600000LL);
+
     // 队列底部滑块与时间轴视口：同一像素偏移。
     QObject *horizontalBar = findObject(QStringLiteral("queueHorizontalScrollBar"));
     QObject *timeline = findObject(QStringLiteral("timelineCard"));

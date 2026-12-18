@@ -1698,6 +1698,18 @@ void TestCore::projectPropertyDefaults()
     QCOMPARE(project->propertyValue(QStringLiteral("timeFormat")), QStringLiteral("24h"));
     QCOMPARE(project->propertyValue(QStringLiteral("showStartTime")), QStringLiteral("19:30:00"));
     QCOMPARE(project->propertyValue(QStringLiteral("showEndTime")), QStringLiteral("22:15:00"));
+    // 事件是否受表演时间约束：默认不约束，事件可在 24 小时轴上自由摆放。
+    QCOMPARE(project->propertyValue(QStringLiteral("constrainEventsToShowWindow")),
+             QStringLiteral("false"));
+    QVERIFY(!project->meta.constrainEventsToShowWindow);
+
+    // 打开约束后取值要跟着变。
+    QVariantMap constraintChanges;
+    constraintChanges.insert(QStringLiteral("constrainEventsToShowWindow"), QStringLiteral("true"));
+    app.setProjectProperties(constraintChanges);
+    QVERIFY(app.project()->meta.constrainEventsToShowWindow);
+    QCOMPARE(app.project()->propertyValue(QStringLiteral("constrainEventsToShowWindow")),
+             QStringLiteral("true"));
     // 创建时间与更新时间：新建项目时就有值。
     QVERIFY(!project->propertyValue(QStringLiteral("createdTime")).isEmpty());
     QVERIFY(!project->propertyValue(QStringLiteral("updatedTime")).isEmpty());

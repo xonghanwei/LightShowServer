@@ -20,6 +20,10 @@ Item {
     property string choicePrefix: "projectFieldChoice-"
     /** 只读字段（创建时间、更新时间）用单独的 objectName 前缀，与可编辑字段区分。 */
     property string readonlyPrefix: "projectFieldReadonly-"
+    /** 勾选字段（布尔属性）用单独的 objectName 前缀。 */
+    property string checkPrefix: "propertyFieldCheck-"
+    /** 标签列宽：不同窗口可以按最长标签调整。 */
+    property int labelWidth: 84
     /** 是否允许编辑：演出运行中项目属性页只读。 */
     property bool editable: true
 
@@ -99,8 +103,8 @@ Item {
                 spacing: 8
                 Text {
                     text: modelData.label
-                    Layout.preferredWidth: 84
-                    Layout.minimumWidth: 84
+                    Layout.preferredWidth: root.labelWidth
+                    Layout.minimumWidth: root.labelWidth
                     Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     color: "#555555"
                     font.pixelSize: 12
@@ -109,7 +113,9 @@ Item {
                 TextField {
                     id: fieldInput
                     objectName: root.fieldPrefix + modelData.key
+                    // 勾选型字段不画输入框：只有复选框。
                     visible: modelData.type !== "choice" && modelData.type !== "readonly"
+                             && modelData.type !== "check"
                     Layout.fillWidth: true
                     enabled: root.editable
                     // 文本只做一次性初始赋值：之后由用户输入单向写回取值。
@@ -132,6 +138,17 @@ Item {
                     onActivated: function (index) {
                         root.setValue(modelData.key, root.optionValue(modelData, index))
                     }
+                }
+                // 勾选字段（布尔属性）：复选框，取值为 "true" / "false"。
+                CheckBox {
+                    id: fieldCheck
+                    objectName: root.checkPrefix + modelData.key
+                    visible: modelData.type === "check"
+                    Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    enabled: root.editable
+                    checked: root.valueText(modelData.key) === "true"
+                    Component.onCompleted: fieldCheck.checked = root.valueText(modelData.key) === "true"
+                    onToggled: root.setValue(modelData.key, checked ? "true" : "false")
                 }
                 // 只读字段（创建时间、更新时间）：显示文本，不能编辑也不回写。
                 Text {

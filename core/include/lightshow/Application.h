@@ -312,6 +312,8 @@ private:
     void persistRedundancyState();
     /** 表演开始时间从「未设置」变成具体时刻：事件时间由绝对时刻换算为相对演出起点。 */
     void shiftEventTimesToShowStart(qint64 startMs);
+    /** 「事件限制在表演时间内」打开时：把越界的事件拉回表演区间。 */
+    void clampEventTimesToShowWindow();
     /** 心跳里带本地状态：演出是否在跑、项目标识。 */
     void updateRedundancyLocalState();
 

@@ -118,6 +118,7 @@ Window {
         PropertyFields {
             id: propertyFields
             objectName: "projectPropertyFields"
+            labelWidth: 92
             Layout.fillWidth: true
             Layout.fillHeight: true
             controller: root.controller

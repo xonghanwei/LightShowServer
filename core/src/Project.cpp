@@ -192,6 +192,8 @@ QJsonObject Project::toJson() const
         metaObj.insert(QStringLiteral("showStartTime"), showTimeText(meta.showStartMs));
     if (meta.showEndMs >= 0)
         metaObj.insert(QStringLiteral("showEndTime"), showTimeText(meta.showEndMs));
+    metaObj.insert(QStringLiteral("constrainEventsToShowWindow"),
+                   meta.constrainEventsToShowWindow);
     // 属性 schema 里新增的普通属性统一放在 properties 段。
     if (!meta.extraProperties.isEmpty()) {
         QJsonObject propsObj;
@@ -279,6 +281,8 @@ std::unique_ptr<Project> Project::fromJson(const QJsonObject &obj, QString *erro
         metaObj.value(QStringLiteral("showStartTime")).toString());
     project->meta.showEndMs = showTimeFromText(
         metaObj.value(QStringLiteral("showEndTime")).toString());
+    project->meta.constrainEventsToShowWindow =
+        metaObj.value(QStringLiteral("constrainEventsToShowWindow")).toBool(false);
     // 属性 schema 里新增的普通属性：读回后仍按属性名存取。
     const QJsonObject propsObj = metaObj.value(QStringLiteral("properties")).toObject();
     for (auto it = propsObj.begin(); it != propsObj.end(); ++it)
@@ -381,6 +385,9 @@ QJsonObject Project::propertySchema()
              QStringLiteral("19:30:00"));
     addField(QStringLiteral("showEndTime"), QStringLiteral("结束表演时间"), QStringLiteral("time"),
              QStringLiteral("22:15:00"));
+    // 事件是否受表演时间约束：默认不约束（事件可在 24 小时轴上自由摆放）。
+    addField(QStringLiteral("constrainEventsToShowWindow"), QStringLiteral("限制在表演时间"),
+             QStringLiteral("check"), QStringLiteral("false"));
     schema.insert(QStringLiteral("fields"), fields);
     return schema;
 }
@@ -399,6 +406,8 @@ QString Project::propertyValue(const QString &key) const
         return meta.showStartMs < 0 ? QString() : showTimeText(meta.showStartMs);
     if (key == QStringLiteral("showEndTime"))
         return meta.showEndMs < 0 ? QString() : showTimeText(meta.showEndMs);
+    if (key == QStringLiteral("constrainEventsToShowWindow"))
+        return meta.constrainEventsToShowWindow ? QStringLiteral("true") : QStringLiteral("false");
     // schema 里新增的普通属性：按文本存起来，无需再改核心代码。
     return meta.extraProperties.value(key);
 }
@@ -424,6 +433,11 @@ void Project::setPropertyValue(const QString &key, const QString &value)
     }
     if (key == QStringLiteral("showEndTime")) {
         meta.showEndMs = showTimeFromText(value);
+        return;
+    }
+    if (key == QStringLiteral("constrainEventsToShowWindow")) {
+        const QString flag = value.trimmed().toLower();
+        meta.constrainEventsToShowWindow = (flag == QStringLiteral("true") || flag == QStringLiteral("1"));
         return;
     }
     meta.extraProperties.insert(key, value);

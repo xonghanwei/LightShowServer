@@ -25,6 +25,13 @@ Window {
     property bool triggerableValue: true
     /** 表演开始时间（绝对时刻）：触发时间在时间轴上的位置。 */
     property double showStartMs: root.controller ? root.controller.showStartMs : 0
+    /** 表演结束时间（绝对时刻）。 */
+    property double showEndMs: root.controller ? root.controller.showEndMs : -1
+    /** 项目属性「事件限制在表演时间内」：开启后触发时间必须落在表演区间内。 */
+    readonly property bool constrainEventsToShowWindow:
+        // 直接读项目信息里的标志：属性改动会触发 projectInfoChanged，绑定随之刷新。
+        root.controller && root.controller.projectInfo
+        ? root.controller.projectInfo.constrainEventsToShowWindow === "true" : false
 
     // 触发时间用时间轴上的时刻显示（与事件卡片一致）：内部存的是相对演出起点的毫秒码。
     function absoluteTimeText(relativeMs) {
@@ -40,7 +47,13 @@ Window {
         const absolute = root.controller.parseTimeText(text)
         if (absolute < 0)
             return -1
-        return Math.max(0, absolute - root.showStartMs)
+        // 开了「事件限制在表演时间内」就把时刻夹回表演区间。
+        let bounded = absolute
+        if (root.constrainEventsToShowWindow
+                && root.showStartMs >= 0 && root.showEndMs > root.showStartMs)
+            bounded = Math.max(root.showStartMs, Math.min(root.showEndMs, absolute))
+        // 允许早于表演开始时刻：相对码可以为负。
+        return bounded - root.showStartMs
     }
 
     // 字段清单与取值都来自共享的字段组件，这里只做只读别名。

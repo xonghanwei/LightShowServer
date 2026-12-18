@@ -64,10 +64,11 @@ void EventBase::setUiSpec(const UiVisualSpec &spec)
 
 void EventBase::setTriggerTimeMs(qint64 ms)
 {
-    const qint64 normalized = ms < 0 ? 0 : ms;
-    if (m_triggerTimeMs == normalized)
+    // 触发时间是相对演出起点的偏移，允许为负（事件早于演出开始时刻）。
+    // 是否必须落在表演时间范围内，由项目属性「事件限制在表演时间内」决定。
+    if (m_triggerTimeMs == ms)
         return;
-    m_triggerTimeMs = normalized;
+    m_triggerTimeMs = ms;
     emit triggerTimeChanged(m_id, m_triggerTimeMs); // 队列据此重新按触发时间排序
 }
 

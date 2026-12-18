@@ -50,7 +50,11 @@ Rectangle {
                                                               "timeMs"))
         if (!isFinite(current))
             return
-        const next = Math.max(0, current + deltaMs)
+        // 事件时间相对演出起点：先换成绝对时刻，按约束夹取，再换回相对码。
+        // 允许移到演出起点之前（相对码可以为负）；开了「事件限制在表演时间内」则夹回区间内。
+        const start = root.showStartMs >= 0 ? root.showStartMs : 0
+        const absolute = root.constrainAbsoluteMs(current + deltaMs + start)
+        const next = absolute - start
         root.controller.setEventProperties(root.selectedEventQueueId,
                                             root.selectedEventId,
                                             { "timeMs": next })
@@ -73,9 +77,26 @@ Rectangle {
                                         ? root.controller.timeline.currentAbsoluteMs : 0
 
     // 绝对时刻 → 相对演出起点的毫秒码（领域模型用相对码存事件时间）。
+    /** 项目属性「事件限制在表演时间内」：开启后事件必须落在表演时间范围内。 */
+    readonly property bool constrainEventsToShowWindow:
+        // 直接读项目信息里的标志：属性改动会触发 projectInfoChanged，绑定随之刷新。
+        root.controller && root.controller.projectInfo
+        ? root.controller.projectInfo.constrainEventsToShowWindow === "true" : false
+
+    // 约束打开时把绝对时刻夹进表演区间；没开约束就原样返回（24 小时轴上自由摆放）。
+    function constrainAbsoluteMs(absoluteMs) {
+        if (!root.constrainEventsToShowWindow)
+            return absoluteMs
+        if (root.showStartMs < 0 || root.showEndMs <= root.showStartMs)
+            return absoluteMs
+        return Math.max(root.showStartMs, Math.min(root.showEndMs, absoluteMs))
+    }
+
     function absoluteToRelativeMs(absoluteMs) {
+        // 相对演出起点的毫秒码：允许为负（事件早于表演开始时刻），
+        // 事件卡片才能在 24 小时轴上自由摆放。
         const start = root.showStartMs >= 0 ? root.showStartMs : 0
-        return Math.max(0, absoluteMs - start)
+        return absoluteMs - start
     }
     function eventOutsideShow(eventData) {
         if (!eventData)
@@ -784,8 +805,9 @@ Rectangle {
                                                         const maxMs = Math.max(0,
                                                             (root.trackContentWidth - root.eventWidth)
                                                             / ppm * 60000)
-                                                        const absoluteMs = Math.min(maxMs,
-                                                            Math.max(0, drag.x / ppm * 60000))
+                                                        const absoluteMs = root.constrainAbsoluteMs(
+                                                            Math.min(maxMs,
+                                                                     Math.max(0, drag.x / ppm * 60000)))
                                                         const ms = root.absoluteToRelativeMs(absoluteMs)
                                                         root.controller.addEvent(queueId,
                                                                                  drag.getDataAsString("eventType"), ms)
@@ -1006,9 +1028,11 @@ Rectangle {
                                                                 // 释放时再夹一次边界，避免拖动过程中越过轨道两端。
                                                                 const boundedX = Math.max(0,
                                                                     Math.min(eventItem.x, eventItem.maxX))
+                                                                // 开了约束就把事件夹进表演区间（按绝对时刻算）。
                                                                 eventItem.x = boundedX
                                                                 const ms = root.absoluteToRelativeMs(
-                                                                    boundedX / ppm * 60000)
+                                                                    root.constrainAbsoluteMs(
+                                                                        boundedX / ppm * 60000))
                                                                 root.controller.setEventProperties(queueId,
                                                                                                    eventData.id,
                                                                                                    { "timeMs": ms })

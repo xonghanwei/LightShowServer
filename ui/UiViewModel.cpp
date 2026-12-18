@@ -307,6 +307,10 @@ void UiViewModel::refreshProjectInfo()
     info.insert(QStringLiteral("createdTimeValid"), createdTime.isValid());
     info.insert(QStringLiteral("updatedTimeValid"), updatedTime.isValid());
     info.insert(QStringLiteral("configFile"), project ? project->meta.configFile : QString());
+    // 事件是否受表演时间约束：放进项目信息里，属性改动才能触发界面刷新。
+    info.insert(QStringLiteral("constrainEventsToShowWindow"),
+                project && project->meta.constrainEventsToShowWindow
+                    ? QStringLiteral("true") : QStringLiteral("false"));
 
     QVariantList gateways;
     if (project) {
@@ -1478,7 +1482,16 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
         } else if (key == QStringLiteral("color")) {
             event->setColor(QColor(value.toString()));
         } else if (key == QStringLiteral("timeMs")) {
-            event->setTriggerTimeMs(static_cast<qint64>(value.toDouble()));
+            qint64 ms = static_cast<qint64>(value.toDouble());
+            // 开了「事件限制在表演时间内」：写回的时间必须落在表演区间内。
+            if (m_app.project() && m_app.project()->meta.constrainEventsToShowWindow
+                    && m_app.project()->meta.showStartMs >= 0
+                    && m_app.project()->meta.showEndMs > m_app.project()->meta.showStartMs) {
+                const qint64 span = m_app.project()->meta.showEndMs
+                        - m_app.project()->meta.showStartMs;
+                ms = qBound<qint64>(0, ms, span);
+            }
+            event->setTriggerTimeMs(ms);
         } else if (key == QStringLiteral("enabled")) {
             event->setEnabled(value.toBool());
         } else if (key == QStringLiteral("triggerable")) {
