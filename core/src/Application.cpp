@@ -728,6 +728,7 @@ bool ShowApplication::applyGateways(const QList<GatewaySpec> &specs, QString *er
 bool ShowApplication::loadProject(const QString &path, QString *error)
 {
     stopShow();
+    emit logMessage(1, QStringLiteral("正在加载项目: ") + path);
 
     // 两阶段加载：队列/事件类型可能来自插件，先按项目配置加载插件再反序列化队列。
     PluginConfigData pluginConfig;
@@ -769,8 +770,11 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
 
     QStringList skippedQueues;
     auto project = ProjectSerializer::load(path, error, &skippedQueues);
-    if (!project)
+    if (!project) {
+        emit logMessage(3, QStringLiteral("项目加载失败: ")
+                               + (error && !error->isEmpty() ? *error : QStringLiteral("未知原因")));
         return false;
+    }
     clearRuntime();
 
     m_project = std::move(project);
@@ -820,6 +824,9 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
         }
         m_gateways.append(gateway.get());
         m_ownedGateways.push_back(std::move(gateway));
+        emit logMessage(1, QStringLiteral("网关已就绪: %1（%2，从机地址 %3）")
+                               .arg(spec.name.isEmpty() ? spec.id : spec.name, spec.protocol)
+                               .arg(spec.table.slaveId));
     }
 
     for (auto &queue : m_project->queues) {
@@ -833,6 +840,13 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
     }
     m_project->queues.clear(); // 队列所有权已转移到运行时
     syncShowWindowToQueues();
+    {
+        int eventCount = 0;
+        for (const auto &runtime : m_runtimes)
+            eventCount += runtime->queue()->events().size();
+        emit logMessage(1, QStringLiteral("项目已加载: 队列 %1 条，事件 %2 个，网关 %3 个")
+                               .arg(m_runtimes.size()).arg(eventCount).arg(m_gateways.size()));
+    }
 
     // 部分队列类型来自未安装的插件：跳过它们的告警要让用户看到，
     // 否则项目能打开但少了几条轨道，容易被误认为"保存时没写进去"。

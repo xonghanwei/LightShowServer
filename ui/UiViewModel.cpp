@@ -157,6 +157,8 @@ UiViewModel::UiViewModel(QObject *parent)
     m_refreshTimer.start();
     loadDefaultDirectory();
     refreshAll();
+    // 启动日志：程序起来了先记一条，后面的加载过程按顺序追加。
+    onCoreLog(1, QStringLiteral("程序已启动"));
     // 热备在核心构造时已按配置文件启动：这里补一条日志，方便现场确认状态。
     if (m_app.settings().redundancy.enabled)
         onCoreLog(1, QStringLiteral("热备已启动: ") + m_app.redundancyStatus());
@@ -196,12 +198,21 @@ void UiViewModel::onCoreStatus()
 
 void UiViewModel::onCoreLog(int level, const QString &message)
 {
-    static const char *levels[] = { "D", "I", "W", "E", "F" };
-    const QString tag = level >= 0 && level < 5
-                      ? QString::fromLatin1(levels[level]) : QStringLiteral("I");
-    m_logLines.append(QStringLiteral("[%1] %2").arg(tag, message));
-    if (m_logLines.size() > 500)
-        m_logLines.remove(0, m_logLines.size() - 500);
+    // 日志格式：时间 + 类型 + 内容。
+    static const char *levelNames[] = { "调试", "信息", "警告", "错误", "致命" };
+    const QString name = level >= 0 && level < 5
+                          ? QString::fromUtf8(levelNames[level]) : QStringLiteral("信息");
+    const QString stamp = QDateTime::currentDateTime()
+                              .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"));
+    m_logLines.append(QStringLiteral("%1  %2  %3").arg(stamp, name, message));
+    m_logEntries.append(QVariantMap {
+        { QStringLiteral("time"), stamp },
+        { QStringLiteral("level"), name },
+        { QStringLiteral("text"), message } });
+    if (m_logLines.size() > 2000) {
+        m_logLines.remove(0, m_logLines.size() - 2000);
+        m_logEntries.remove(0, m_logEntries.size() - 2000);
+    }
     emit logChanged();
 }
 

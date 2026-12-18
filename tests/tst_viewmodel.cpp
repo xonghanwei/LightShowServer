@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTime>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
 #include <QtTest>
@@ -24,6 +25,7 @@ private slots:
     void queueCopy();
     void eventEnabled();
     void addQueueWithoutGateway();
+    void startupLogFormat();
     void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
     void timelineTickRebuild();
@@ -410,6 +412,29 @@ void TestViewModel::addQueueWithoutGateway()
     // 关联网关：未关联时为空（用项目默认网关）。
     QCOMPARE(savedQueue.value(QStringLiteral("gateway")).toString(), QString());
     QCOMPARE(savedQueue.value(QStringLiteral("enabled")).toBool(), true);
+}
+
+void TestViewModel::startupLogFormat()
+{
+    UiViewModel vm;
+    // 程序启动后就要有日志：时间 + 类型 + 内容。
+    QVERIFY2(!vm.logLines().isEmpty(), "程序启动后没有日志");
+    const QString first = vm.logLines().first();
+    QVERIFY2(first.contains(QStringLiteral("信息")), qPrintable(first));
+    QVERIFY2(first.contains(QStringLiteral("程序已启动")), qPrintable(first));
+    // 时间戳：yyyy-MM-dd HH:mm:ss.zzz
+    QRegularExpression stamp(QStringLiteral("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}"));
+    QVERIFY2(stamp.match(first).hasMatch(), qPrintable(first));
+
+    // 结构化条目：时间 / 类型 / 内容。
+    const QVariantList entries = vm.logEntries();
+    QVERIFY(!entries.isEmpty());
+    const QVariantMap entry = entries.first().toMap();
+    QVERIFY(entry.contains(QStringLiteral("time")));
+    QVERIFY(entry.contains(QStringLiteral("level")));
+    QVERIFY(entry.contains(QStringLiteral("text")));
+    QCOMPARE(entry.value(QStringLiteral("level")).toString(), QStringLiteral("信息"));
+    QCOMPARE(entry.value(QStringLiteral("text")).toString(), QStringLiteral("程序已启动"));
 }
 
 void TestViewModel::queueGatewayAssociation()

@@ -37,6 +37,8 @@ class UiViewModel : public QObject
     /** 缩放倍率范围（最小 1 倍，最大 20 倍），界面滑块按此设置。 */
     Q_PROPERTY(QVariantMap zoomRange READ zoomRange NOTIFY timelineChanged)
     Q_PROPERTY(QStringList logLines READ logLines NOTIFY logChanged)
+    /** 结构化日志项：每条含时间、类型、内容（类型名为中文）。 */
+    Q_PROPERTY(QVariantList logEntries READ logEntries NOTIFY logChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY errorChanged)
 
 public:
@@ -61,6 +63,7 @@ public:
     QVariantList palette() const { return m_palette; }
     QVariantMap zoomRange() const;
     QStringList logLines() const { return m_logLines; }
+    QVariantList logEntries() const { return m_logEntries; }
     QString lastError() const { return m_lastError; }
 
     Q_INVOKABLE bool openProject(const QString &path);
@@ -216,6 +219,7 @@ private:
     QVariantList m_queues;
     QVariantList m_palette;
     QStringList m_logLines;
+    QVariantList m_logEntries;   // 结构化日志：时间 / 类型 / 内容
     QString m_lastError;
     QTimer m_refreshTimer;
     QElapsedTimer m_lastTimelineRefresh;
