@@ -232,12 +232,12 @@ Rectangle {
                 spacing: 6
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("启动角色")
+                    text: qsTr("启动角色:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -281,20 +281,20 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("节点")
+                    text: qsTr("节点:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
                 TextField {
                     id: nodeIdField
                     objectName: "redundancyNodeIdField"
-                    Layout.preferredWidth: 84
-                    Layout.minimumWidth: 34
+                    Layout.preferredWidth: 42
+                    Layout.minimumWidth: 30
                     font.pixelSize: 10
                     implicitHeight: 18
                     padding: 2
@@ -310,20 +310,20 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("优先级")
+                    text: qsTr("优先级:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
                 SpinBox {
                     id: prioritySpin
                     objectName: "redundancyPrioritySpin"
-                    Layout.preferredWidth: 68
-                    Layout.minimumWidth: 52
+                    Layout.preferredWidth: 46
+                    Layout.minimumWidth: 42
                     font.pixelSize: 10
                     from: 1
                     to: 99
@@ -353,12 +353,12 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("监听 IP")
+                    text: qsTr("监听 IP:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -381,12 +381,12 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("端口")
+                    text: qsTr("端口:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -421,12 +421,12 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("对端 IP")
+                    text: qsTr("对端 IP:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -448,12 +448,12 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("端口")
+                    text: qsTr("端口:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -480,12 +480,12 @@ Rectangle {
                 spacing: 3
                 Layout.alignment: Qt.AlignVCenter
                 Text {
-                    text: qsTr("失联判定")
+                    text: qsTr("失联判定:")
                     color: "#8C8C8C"
                     font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    Layout.preferredWidth: 40
+                    Layout.preferredWidth: 46
                     Layout.minimumWidth: 0
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -509,18 +509,6 @@ Rectangle {
                     }
                 }
             }
-        }
-
-        // 配置文件路径：单独一行（路径很长，挤进表单会把字段压扁）。
-        Text {
-            objectName: "redundancyConfigPathText"
-            text: root.controller
-                  ? qsTr("配置文件: ") + root.controller.redundancyConfigPath()
-                  : ""
-            color: "#8C8C8C"
-            font.pixelSize: 10
-            elide: Text.ElideMiddle
-            Layout.fillWidth: true
         }
     }
 }
