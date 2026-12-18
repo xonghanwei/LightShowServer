@@ -27,6 +27,7 @@ private slots:
     void addQueueWithoutGateway();
     void startupLogFormat();
     void eventDefaultValues();
+    void unifiedEventProtocol();
     void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
     void timelineTickRebuild();
@@ -465,6 +466,42 @@ void TestViewModel::eventDefaultValues()
     }
     // 方法名与槽位也落在事件对象里。
     QVERIFY(!vm.eventProperty(queueId, eventId, QStringLiteral("protocol")).toString().isEmpty());
+}
+
+void TestViewModel::unifiedEventProtocol()
+{
+    UiViewModel vm;
+    QVERIFY(vm.newProject(QStringLiteral("统一协议")));
+    QVERIFY(vm.addQueue(QStringLiteral("light")));
+    const QString queueId = vm.queues().first().toMap().value(QStringLiteral("id")).toString();
+
+    // 默认是 Modbus（写多个寄存器）。
+    QVERIFY(vm.addEvent(queueId, QStringLiteral("light"), 0));
+    const QString eventId = vm.queues().first().toMap().value(QStringLiteral("events")).toList().first()
+                                .toMap().value(QStringLiteral("id")).toString();
+    QCOMPARE(vm.eventProperty(queueId, eventId, QStringLiteral("protocol")).toString(),
+             QStringLiteral("Modbus TCP"));
+
+    // 改成 ArtNet 后，所有事件统一用 ArtNet：一个事件也不能各用各的。
+    // 走视图模型入口（与程序配置一致），测试结束恢复默认。
+    QVERIFY(vm.setEventProtocol(QStringLiteral("ArtNet")));
+    QVERIFY(vm.addEvent(queueId, QStringLiteral("light"), 0));
+    const QVariantList events = vm.queues().first().toMap().value(QStringLiteral("events")).toList();
+    QCOMPARE(events.size(), 2);
+    for (const QVariant &entry : events) {
+        const QString id = entry.toMap().value(QStringLiteral("id")).toString();
+        QCOMPARE(vm.eventProperty(queueId, id, QStringLiteral("protocol")).toString(),
+                 QStringLiteral("ArtNet"));
+    }
+    // 逐事件改协议无效：协议由程序配置统一决定。
+    QVariantMap change;
+    change.insert(QStringLiteral("protocol"), QStringLiteral("rawHex"));
+    vm.setEventProperties(queueId, eventId, change);
+    QCOMPARE(vm.eventProperty(queueId, eventId, QStringLiteral("protocol")).toString(),
+             QStringLiteral("ArtNet"));
+
+    // 恢复默认协议，免得影响后续用例与本机配置。
+    vm.setEventProtocol(QStringLiteral("Modbus TCP"));
 }
 
 void TestViewModel::queueGatewayAssociation()

@@ -841,6 +841,17 @@ bool ShowApplication::loadProject(const QString &path, QString *error)
     m_project->queues.clear(); // 队列所有权已转移到运行时
     syncShowWindowToQueues();
     {
+        // 统一协议：所有事件都用程序配置指定的方法，不各用各的。
+        const QString protocolMethod = EventMethodRegistry::instance().eventProtocol();
+        for (const auto &runtime : m_runtimes) {
+            for (IEvent *event : runtime->queue()->events()) {
+                EventPayload payload = event->payload();
+                payload.method = protocolMethod;
+                payload.methodSlot = EventMethodRegistry::instance()
+                                         .slotOf(event->typeId(), protocolMethod);
+                event->setPayload(payload);
+            }
+        }
         int eventCount = 0;
         for (const auto &runtime : m_runtimes)
             eventCount += runtime->queue()->events().size();

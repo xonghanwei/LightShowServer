@@ -36,6 +36,8 @@ class UiViewModel : public QObject
     Q_PROPERTY(QVariantList palette READ palette NOTIFY paletteChanged)
     /** 缩放倍率范围（最小 1 倍，最大 20 倍），界面滑块按此设置。 */
     Q_PROPERTY(QVariantMap zoomRange READ zoomRange NOTIFY timelineChanged)
+    /** 统一协议：程序配置项决定所有事件用哪种协议（Modbus TCP / ArtNet / 通用）。 */
+    Q_PROPERTY(QString eventProtocol READ eventProtocol NOTIFY eventProtocolChanged)
     Q_PROPERTY(QStringList logLines READ logLines NOTIFY logChanged)
     /** 结构化日志项：每条含时间、类型、内容（类型名为中文）。 */
     Q_PROPERTY(QVariantList logEntries READ logEntries NOTIFY logChanged)
@@ -62,6 +64,7 @@ public:
     QVariantList queues() const { return m_queues; }
     QVariantList palette() const { return m_palette; }
     QVariantMap zoomRange() const;
+    QString eventProtocol() const { return m_eventProtocol; }
     QStringList logLines() const { return m_logLines; }
     QVariantList logEntries() const { return m_logEntries; }
     QString lastError() const { return m_lastError; }
@@ -149,6 +152,8 @@ public:
     Q_INVOKABLE bool setQueueColor(const QString &queueId, const QString &color);
     /** 关联网关：队列的事件触发内容发给该项目里的网关；传空=用项目默认网关。 */
     Q_INVOKABLE bool setQueueGateway(const QString &queueId, const QString &gatewayId);
+    /** 设置统一协议（写程序配置文件，重启或立即生效）。 */
+    Q_INVOKABLE bool setEventProtocol(const QString &protocol);
     /** 队列内的事件列表（供队列属性窗口展示）。 */
     Q_INVOKABLE QVariantList queueEvents(const QString &queueId) const;
     /** 复制队列（含事件），副本追加到末尾，名称加“副本”。 */
@@ -184,10 +189,15 @@ signals:
     void queuesChanged();
     void paletteChanged();
     void logChanged();
+    void eventProtocolChanged();
     void errorChanged();
 
 private slots:
     void onCoreStatus();
+    /** 读取程序配置里的统一协议。 */
+    QString readEventProtocolFromConfig() const;
+    /** 把统一协议应用到方法表：所有事件都用这个协议对应的方法。 */
+    void applyEventProtocol(const QString &protocol);
     void onCoreLog(int level, const QString &message);
     void onClockTick(qint64 nowMs, qint64 prevMs);
     void onTimelineConfigChanged();
@@ -218,6 +228,7 @@ private:
     QVector<ls::TimelineTick> m_tickCache;   // 上一次的刻度，用于判断是否需要重建
     QVariantList m_queues;
     QVariantList m_palette;
+    QString m_eventProtocol = QStringLiteral("Modbus TCP");   // 统一协议（程序配置项）
     QStringList m_logLines;
     QVariantList m_logEntries;   // 结构化日志：时间 / 类型 / 内容
     QString m_lastError;

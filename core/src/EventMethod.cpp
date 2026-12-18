@@ -7,6 +7,19 @@
 
 namespace ls {
 
+QString protocolMethodName(const QString &protocol)
+{
+    // 程序配置里写协议名，内部落到方法名。
+    if (protocol.compare(QStringLiteral("ArtNet"), Qt::CaseInsensitive) == 0
+        || protocol == QStringLiteral("artnetDmx"))
+        return QStringLiteral("artnetDmx");
+    if (protocol.compare(QStringLiteral("通用"), Qt::CaseInsensitive) == 0
+        || protocol.compare(QStringLiteral("通用十六进制"), Qt::CaseInsensitive) == 0
+        || protocol == QStringLiteral("rawHex"))
+        return QStringLiteral("rawHex");
+    return QStringLiteral("writeMultipleRegisters");   // 默认：Modbus（写多个寄存器）
+}
+
 int eventMethodBaseAddress(const QString &typeId, bool *ok)
 {
     const QStringList ids = eventMethodTypeIds();

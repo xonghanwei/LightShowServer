@@ -69,7 +69,11 @@ std::unique_ptr<IEvent> ShowTypeRegistry::createEvent(const QString &typeId) con
     // 属性页打开即可用；插件预置的默认 payload 优先，缺的按方法定义补。
     const ShowTypeDescriptor &descriptor = it.value();
     EventPayload payload = event->payload();
-    if (payload.method.isEmpty())
+    // 统一协议：程序配置决定所有事件用哪种协议，事件自己不再各选各的。
+    const QString protocolMethod = EventMethodRegistry::instance().eventProtocol();
+    if (EventMethodRegistry::instance().find(typeId, protocolMethod).isValid())
+        payload.method = protocolMethod;
+    else if (payload.method.isEmpty())
         payload.method = descriptor.defaultPayload.method;
     if (payload.methodSlot == 0 && !payload.method.isEmpty()) {
         payload.methodSlot = EventMethodRegistry::instance().slotOf(typeId, payload.method);

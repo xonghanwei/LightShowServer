@@ -18,6 +18,9 @@ constexpr int kEventMethodAddressStride = 200;
 
 /** 事件方法槽位映射：地址从 1 开始，每类事件占 200 个地址。 */
 int eventMethodBaseAddress(const QString &typeId, bool *ok = nullptr);
+
+/** 协议名 → 方法名：程序配置里的协议（Modbus TCP / ArtNet / 通用）落到具体方法。 */
+QString protocolMethodName(const QString &protocol);
 int eventMethodAddress(const QString &typeId, int slot, bool *ok = nullptr);
 QString methodSlotPointName(const QString &typeId, int slot);
 QStringList eventMethodTypeIds();
@@ -115,10 +118,18 @@ public:
     /** 为某个事件类型注册通用方法（ArtNet 报文 / 通用十六进制报文）。 */
     void registerCommonMethods(const QString &typeId);
 
+    /**
+     * 统一协议：程序配置项决定所有事件用哪种协议（Modbus / ArtNet / 通用），
+     * 事件自己不再各选各的。存的是方法名（writeMultipleRegisters / artnetDmx / rawHex）。
+     */
+    void setEventProtocol(const QString &method) { m_eventProtocol = method; }
+    QString eventProtocol() const { return m_eventProtocol; }
+
 private:
     EventMethodRegistry() { registerBuiltins(); }
 
     QHash<QString, QList<EventMethodSpec>> m_methods;
+    QString m_eventProtocol = QStringLiteral("writeMultipleRegisters");   // 统一协议（方法名）
 };
 
 /** UTF-8 字符串 -> 连续 U16 寄存器（高字节在前，含结尾 \0）。 */

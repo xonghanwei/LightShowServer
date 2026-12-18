@@ -44,12 +44,14 @@ QString eventFieldLabel(const QString &key)
     return labels.value(key, key);
 }
 
-/** 内部方法名 → 协议：属性页显示用（Modbus / ArtNet / 通用）。 */
+/** 内部方法名 → 协议显示名：属性页只读显示当前统一协议。 */
 QString protocolOfMethod(const QString &method)
 {
-    if (method == QStringLiteral("artnetDmx") || method == QStringLiteral("rawHex"))
-        return method;
-    return QStringLiteral("writeMultipleRegisters");   // Modbus：写多个寄存器
+    if (method == QStringLiteral("artnetDmx"))
+        return QStringLiteral("ArtNet");
+    if (method == QStringLiteral("rawHex"))
+        return QStringLiteral("通用十六进制");
+    return QStringLiteral("Modbus TCP");
 }
 
 /** 协议字段按十六进制显示：固定字节数、补零、大写（Modbus 报文里就是十六进制）。 */
@@ -159,6 +161,8 @@ UiViewModel::UiViewModel(QObject *parent)
     refreshAll();
     // 启动日志：程序起来了先记一条，后面的加载过程按顺序追加。
     onCoreLog(1, QStringLiteral("程序已启动"));
+    // 统一协议：程序配置项决定所有事件用哪种协议。
+    applyEventProtocol(readEventProtocolFromConfig());
     // 热备在核心构造时已按配置文件启动：这里补一条日志，方便现场确认状态。
     if (m_app.settings().redundancy.enabled)
         onCoreLog(1, QStringLiteral("热备已启动: ") + m_app.redundancyStatus());
@@ -708,22 +712,60 @@ void UiViewModel::loadDefaultDirectory()
     m_defaultDirectory = (!dir.isEmpty() && QFileInfo(dir).isDir()) ? dir : QString();
 }
 
+/** 读取程序配置里的统一协议。 */
+QString UiViewModel::readEventProtocolFromConfig() const
+{
+    QSettings settings(configFilePath(), QSettings::IniFormat);
+    const QString protocol = settings.value(QStringLiteral("Events/Protocol"))
+                                 .toString().trimmed();
+    return protocol.isEmpty() ? QStringLiteral("Modbus TCP") : protocol;
+}
+
+/** 把统一协议应用到方法表：所有事件都用这个协议对应的方法。 */
+void UiViewModel::applyEventProtocol(const QString &protocol)
+{
+    m_eventProtocol = protocol;
+    const QString method = ls::protocolMethodName(protocol);
+    ls::EventMethodRegistry::instance().setEventProtocol(method);
+    // 已有事件一并纠正：所有事件统一用这一个方法，不能各用各的。
+    for (ls::IQueue *queue : m_app.queues()) {
+        if (!queue)
+            continue;
+        for (ls::IEvent *event : queue->events()) {
+            if (!event)
+                continue;
+            ls::EventPayload payload = event->payload();
+            payload.method = method;
+            payload.methodSlot = ls::EventMethodRegistry::instance()
+                                     .slotOf(event->typeId(), method);
+            event->setPayload(payload);
+        }
+    }
+    emit eventProtocolChanged();
+    onCoreLog(1, QStringLiteral("统一协议: ") + protocol);
+}
+
+bool UiViewModel::setEventProtocol(const QString &protocol)
+{
+    if (protocol.trimmed().isEmpty())
+        return false;
+    // 写程序配置文件（ini）：只改这一项，其余配置保留。
+    QSettings settings(configFilePath(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("Events/Protocol"), protocol);
+    settings.sync();
+    applyEventProtocol(protocol);
+    return true;
+}
+
 bool UiViewModel::setDefaultProjectDirectory(const QString &path)
 {
     const QString dir = QDir(path).absolutePath();
     if (!QFileInfo(dir).isDir())
         return false;
-    // 直接写 ini 文件：带说明注释，用户可以手工打开修改。
-    QFile file(configFilePath());
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return false;
-    QTextStream out(&file);
-    out << "# LightShow 配置文件\n";
-    out << "# [Projects] DefaultDirectory = 项目文件默认保存目录（新建、打开、另存为都从这里开始）\n";
-    out << "[Projects]\n";
-    out << "DefaultDirectory=" << dir << "\n";
-    out.flush();
-    file.close();
+    // 写 ini 配置：只改这一项，其余配置（如统一协议）保留。
+    QSettings settings(configFilePath(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("Projects/DefaultDirectory"), dir);
+    settings.sync();
     m_defaultDirectory = dir;
     return true;
 }
@@ -1532,15 +1574,8 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
         QVariantList options;
         QString placeholder;
         if (key == QStringLiteral("protocol")) {
-            // 协议用下拉选：使用者选协议，不选内部方法名。
-            // 选中后属性页按新协议的字段重画输入项。
-            fieldType = QStringLiteral("choice");
-            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("writeMultipleRegisters") },
-                                         { QStringLiteral("label"), QStringLiteral("Modbus（写多个寄存器）") } });
-            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("artnetDmx") },
-                                         { QStringLiteral("label"), QStringLiteral("ArtNet DMX") } });
-            options.append(QVariantMap { { QStringLiteral("value"), QStringLiteral("rawHex") },
-                                         { QStringLiteral("label"), QStringLiteral("通用十六进制") } });
+            // 协议由程序配置统一决定：只读显示，不能逐事件另选。
+            fieldType = QStringLiteral("readonly");
         }
         if (key.startsWith(QStringLiteral("params."))) {
             // 参数显示名与取值约束由方法定义给出（插件按协议写）：
@@ -1660,9 +1695,8 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
             payload.value = value;
             payloadChanged = true;
         } else if (key == QStringLiteral("protocol")) {
-            // 协议 → 内部方法：使用者选协议，内部按协议定位方法与槽位。
-            payload.method = value.toString();
-            // 方法槽跟着方法走：执行时按槽位找方法，槽位不改会跑成旧方法。
+            // 协议由程序配置统一决定，不允许逐事件另选：这里按统一协议纠正。
+            payload.method = ls::EventMethodRegistry::instance().eventProtocol();
             payload.methodSlot = ls::EventMethodRegistry::instance()
                                      .slotOf(event->typeId(), payload.method);
             payloadChanged = true;

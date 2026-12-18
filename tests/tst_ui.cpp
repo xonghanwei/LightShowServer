@@ -3368,55 +3368,43 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, changes));
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.value")).toInt(), 0);
 
-    // 通用方法：数据数量与数据内容都留空，由事件卡片（属性页）填。
-    QVariantMap methodChange;
-    methodChange.insert(QStringLiteral("protocol"), QStringLiteral("rawHex"));
-    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
-    const QVariantList rawFields = m_viewModel->eventFields(queueId, eventId);
-    QStringList rawKeys;
-    for (const QVariant &entry : rawFields)
-        rawKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
-    QVERIFY(rawKeys.contains(QStringLiteral("params.byteCount")));
-    QVERIFY(rawKeys.contains(QStringLiteral("params.payload")));
-    QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.payload")).toString()
-            .isEmpty());
-
-    // 方法槽跟着方法走：改了方法，槽位同步，否则执行时仍按旧槽位跑。
-    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("methodSlot")).toInt(),
-             ls::EventMethodRegistry::instance().slotOf(QStringLiteral("av.cmd.loadfile"),
-                                                       QStringLiteral("rawHex")));
-
-    // ArtNet 方法：报文按 ArtDMX 组织，数据数量与数据内容同样留空。
-    methodChange.insert(QStringLiteral("protocol"), QStringLiteral("artnetDmx"));
-    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
-    const QVariantList artnetFields = m_viewModel->eventFields(queueId, eventId);
-    QStringList artnetKeys;
-    for (const QVariant &entry : artnetFields)
-        artnetKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
-    // ArtNet 只需三个输入：域、通道、值。
-    QVERIFY(artnetKeys.contains(QStringLiteral("params.domain")));
-    QVERIFY(artnetKeys.contains(QStringLiteral("params.channel")));
-    QVERIFY(artnetKeys.contains(QStringLiteral("params.value")));
-    QVERIFY(!artnetKeys.contains(QStringLiteral("params.data")));
-    QVERIFY(!artnetKeys.contains(QStringLiteral("params.dataLength")));
-
-    // 属性页：方法（协议）是下拉，且切换协议后输入项要跟着换。
+    // 协议由程序配置统一决定：属性页不能逐事件另选协议，
+    // 所有事件的输入项都按统一协议给出。
     {
-        // 方法字段的类型与选项（数据层）。
-        bool methodIsChoice = false;
-        QStringList methodOptions;
+        QVariantMap protocolChange;
+        protocolChange.insert(QStringLiteral("protocol"), QStringLiteral("rawHex"));
+        m_viewModel->setEventProperties(queueId, eventId, protocolChange);
+        QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("protocol")).toString(),
+                 QStringLiteral("Modbus TCP"));
+    }
+
+    // 协议统一由程序配置决定：事件的输入项始终按统一协议给出，
+    // 逐事件改协议无效（协议是只读字段）。
+    {
+        const QVariantList fields = m_viewModel->eventFields(queueId, eventId);
+        QStringList keys;
+        for (const QVariant &entry : fields)
+            keys.append(entry.toMap().value(QStringLiteral("key")).toString());
+        // 当前统一协议是 Modbus：给出起始地址与寄存器数据，没有 ArtNet 的域/通道/值。
+        QVERIFY(keys.contains(QStringLiteral("params.address")));
+        QVERIFY(keys.contains(QStringLiteral("params.value")));
+        QVERIFY(!keys.contains(QStringLiteral("params.domain")));
+        QVERIFY(!keys.contains(QStringLiteral("params.channel")));
+    }
+
+    // 属性页：协议由程序配置统一决定，只读显示，不能逐事件另选。
+    {
+        bool protocolIsReadonly = false;
         for (const QVariant &entry : m_viewModel->eventFields(queueId, eventId)) {
             const QVariantMap item = entry.toMap();
             if (item.value(QStringLiteral("key")).toString() != QStringLiteral("protocol"))
                 continue;
-            methodIsChoice = item.value(QStringLiteral("type")).toString() == QStringLiteral("choice");
-            for (const QVariant &option : item.value(QStringLiteral("options")).toList())
-                methodOptions.append(option.toMap().value(QStringLiteral("value")).toString());
+            protocolIsReadonly = item.value(QStringLiteral("type")).toString() == QStringLiteral("readonly");
         }
-        QVERIFY(methodIsChoice);
-        QVERIFY(methodOptions.contains(QStringLiteral("writeMultipleRegisters")));
-        QVERIFY(methodOptions.contains(QStringLiteral("artnetDmx")));
-        QVERIFY(methodOptions.contains(QStringLiteral("rawHex")));
+        QVERIFY(protocolIsReadonly);
+        // 显示的是当前统一协议。
+        QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("protocol")).toString(),
+                 QStringLiteral("Modbus TCP"));
 
         // 打开事件属性页（与点事件卡片齿轮同一条路径：showFor）。
         auto *props = qobject_cast<QQuickWindow *>(findObject(QStringLiteral("eventPropertiesWindow")));
@@ -3440,18 +3428,12 @@ void TestUi::avPlaybackEventProperties()
             }
             return false;
         };
-        QVERIFY(hasField(QStringLiteral("protocol"), QStringLiteral("choice")));
+        // 协议由程序配置统一决定：属性页只读显示，不能逐事件另选。
+        QVERIFY(hasField(QStringLiteral("protocol"), QStringLiteral("readonly")));
 
-        // 真实路径：属性页里改「方法」→ 立刻写回并按新协议重画输入项。
-        QVariant methodKey = QStringLiteral("protocol");
-        QVariant methodValue = QStringLiteral("rawHex");
-        QVERIFY(QMetaObject::invokeMethod(props, "onFieldEdited",
-                                           Q_ARG(QVariant, methodKey),
-                                           Q_ARG(QVariant, methodValue)));
-        QTest::qWait(400);
-        QVERIFY2(hasField(QStringLiteral("params.payload"), QStringLiteral("text")),
-                 "切换协议后输入项没有重画");
-        QVERIFY(hasField(QStringLiteral("params.byteCount"), QStringLiteral("text")));
+        // 输入项按统一协议给出：Modbus 的字段位。
+        QVERIFY(hasField(QStringLiteral("params.address"), QStringLiteral("text")));
+        QVERIFY(!hasField(QStringLiteral("params.payload"), QStringLiteral("text")));
         props->hide();
     }
 
