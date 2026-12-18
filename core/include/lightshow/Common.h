@@ -111,6 +111,7 @@ struct CommandRequest {
     int slaveId = -1;                    // >=0 时覆盖网关点表里的从机地址
     int functionCode = 0;                // >0 时覆盖按点位类型推导的功能码
     QString transport;                    // 非空=按此协议组帧（Modbus TCP / Modbus RTU）
+    QByteArray rawFrame;                  // 非空=直接发送这些字节（ArtNet / 通用十六进制报文）
     int timeoutMs = 1000;
 };
 

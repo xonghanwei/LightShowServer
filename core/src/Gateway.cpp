@@ -294,6 +294,7 @@ GatewaySpec GatewaySpec::fromJson(const QJsonObject &obj)
 }
 
 quint16 modbusCrc16(const QByteArray &data)
+
 {
     quint16 crc = 0xFFFF;
     for (char byte : data) {
@@ -354,6 +355,29 @@ QByteArray buildModbusRtuFrame(quint8 slaveId, quint8 functionCode, quint16 addr
 }
 
 quint16 byteSwap16Value(quint16 v) { return static_cast<quint16>((v << 8) | (v >> 8)); }
+
+QByteArray buildArtNetDmxPacket(quint8 sequence, quint8 physical, quint8 subUni, quint8 net,
+                                 const QByteArray &data)
+{
+    // ArtNet 3 的 ArtDMX 报文：
+    // "Art-Net\0" | OpCode 0x5000（小端）| 协议版本 14（大端）| Sequence | Physical
+    // | SubUni | Net | Length（大端）| Data
+    QByteArray packet;
+    packet.append("Art-Net", 8);
+    packet.append(static_cast<char>(0x00));
+    packet.append(static_cast<char>(0x50));
+    packet.append(static_cast<char>(0x00));
+    packet.append(static_cast<char>(14));
+    packet.append(static_cast<char>(sequence));
+    packet.append(static_cast<char>(physical));
+    packet.append(static_cast<char>(subUni));
+    packet.append(static_cast<char>(net));
+    const int length = data.size();
+    packet.append(static_cast<char>((length >> 8) & 0xFF));
+    packet.append(static_cast<char>(length & 0xFF));
+    packet.append(data);
+    return packet;
+}
 
 QVector<quint16> registersFromRaw(quint64 raw, IoDataType type, IoWordOrder order)
 {
@@ -482,6 +506,18 @@ CommandResult ModbusGateway::submit(const CommandRequest &request)
 {
     CommandResult result;
     if (!m_open) { result.code = GwGatewayUnavailable; return result; }
+
+    // 原始报文（ArtNet / 通用十六进制）：直接发送，不经过点位与 Modbus 组帧。
+    if (!request.rawFrame.isEmpty()) {
+        m_lastFrame = request.rawFrame;
+        if (m_adapter && !m_adapter->send(m_lastFrame)) {
+            result.code = GwGatewayUnavailable;
+            return result;
+        }
+        result.frame = m_lastFrame;
+        emit commandCompleted(result);
+        return result;
+    }
 
     const ControlPointSpec *point = m_spec.table.findPoint(request.point);
     if (!point) { result.code = GwPointNotFound; return result; }

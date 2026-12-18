@@ -24,6 +24,13 @@ QStringList eventMethodTypeIds();
 
 /** 点位绑定的取值类型：数值走 scale/offset 换算，字符串走 UTF-8 寄存器块。 */
 enum class BindingValueType { Numeric, String };
+
+/** 事件方法的报文构造方式。 */
+enum class EventFrameKind {
+    Point,      // 默认：按点位绑定组装 Modbus 帧
+    ArtNetDmx,  // ArtNet：按 ArtDMX 报文组织，数据段留空由外部输入
+    RawHex,     // 通用：事件内容就是填入的若干十六进制字节
+};
 QString bindingValueTypeToString(BindingValueType type);
 BindingValueType bindingValueTypeFromString(const QString &text, bool *ok = nullptr);
 
@@ -61,8 +68,15 @@ struct EventMethodSpec {
     bool withoutTriggerPoint = false; // true=不追加槽位触发点（协议级方法自己就是触发动作）
     QVariantMap params;             // 参数名 -> {type,required,min,max,default,unit}
     QList<PointBinding> bindings;
+    EventFrameKind frameKind = EventFrameKind::Point;   // 非 Point：报文不经过点位
 
-    bool isValid() const { return !method.isEmpty() && !bindings.isEmpty(); }
+    bool isValid() const
+    {
+        if (method.isEmpty())
+            return false;
+        // 直接构造报文的方法（ArtNet / 通用十六进制）没有点位绑定。
+        return !bindings.isEmpty() || frameKind != EventFrameKind::Point;
+    }
 };
 
 /** 全局事件方法注册表（内置事件方法表，每类事件 200 个槽位）。 */
@@ -98,6 +112,9 @@ public:
     /** 为某个事件类型补齐 200 个方法槽位（插件提供的方法也走这里）。 */
     void fillSlotsFor(const QString &typeId);
 
+    /** 为某个事件类型注册通用方法（ArtNet 报文 / 通用十六进制报文）。 */
+    void registerCommonMethods(const QString &typeId);
+
 private:
     EventMethodRegistry() { registerBuiltins(); }
 
@@ -130,6 +147,9 @@ public:
 private:
     int executeOne(const QString &typeId, const QString &method, const QVariantMap &params,
                    QList<CommandResult> &commands, int *slot = nullptr) const;
+    /** 直接构造报文的方法：ArtNet / 通用十六进制字节。 */
+    int executeRawFrame(const EventMethodSpec &spec, const QVariantMap &params,
+                        QList<CommandResult> &commands) const;
 
     IGateway *m_gateway = nullptr;
     const ControlPointTable *m_table = nullptr;

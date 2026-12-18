@@ -3226,6 +3226,31 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, changes));
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.value")).toInt(), 0);
 
+    // 通用方法：数据数量与数据内容都留空，由事件卡片（属性页）填。
+    QVariantMap methodChange;
+    methodChange.insert(QStringLiteral("method"), QStringLiteral("rawHex"));
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
+    const QVariantList rawFields = m_viewModel->eventFields(queueId, eventId);
+    QStringList rawKeys;
+    for (const QVariant &entry : rawFields)
+        rawKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
+    QVERIFY(rawKeys.contains(QStringLiteral("params.byteCount")));
+    QVERIFY(rawKeys.contains(QStringLiteral("params.payload")));
+    QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.payload")).toString()
+            .isEmpty());
+
+    // ArtNet 方法：报文按 ArtDMX 组织，数据数量与数据内容同样留空。
+    methodChange.insert(QStringLiteral("method"), QStringLiteral("artnetDmx"));
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
+    const QVariantList artnetFields = m_viewModel->eventFields(queueId, eventId);
+    QStringList artnetKeys;
+    for (const QVariant &entry : artnetFields)
+        artnetKeys.append(entry.toMap().value(QStringLiteral("key")).toString());
+    QVERIFY(artnetKeys.contains(QStringLiteral("params.dataLength")));
+    QVERIFY(artnetKeys.contains(QStringLiteral("params.data")));
+    QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.data")).toString()
+            .isEmpty());
+
     // 卸载插件，恢复干净状态（不影响后续用例）。
     ls::EventPluginManager::instance().clear();
 }

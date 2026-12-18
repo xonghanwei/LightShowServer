@@ -1484,6 +1484,46 @@ void TestCore::avPlaybackModbusFrame()
     QCOMPARE(be16At(singleFrame, 8), quint16(3));
     QCOMPARE(be16At(singleFrame, 10), quint16(258));
 
+    // 通用方法：ArtNet 报文（数据段留空由外部输入）与通用十六进制报文。
+    ls::EventPayload artnet;
+    artnet.method = QStringLiteral("artnetDmx");
+    artnet.params.insert(QStringLiteral("sequence"), 7);
+    artnet.params.insert(QStringLiteral("physical"), 2);
+    artnet.params.insert(QStringLiteral("subUni"), 3);
+    artnet.params.insert(QStringLiteral("net"), 1);
+    artnet.params.insert(QStringLiteral("dataLength"), 4);
+    artnet.params.insert(QStringLiteral("data"), QStringLiteral("0102"));
+    const ls::EventExecutionResult artnetResult =
+        executor.execute(QStringLiteral("av.cmd.play"), artnet);
+    QCOMPARE(artnetResult.code, int(ls::Ok));
+    const QByteArray &artnetFrame = artnetResult.commands.first().frame;
+    QCOMPARE(artnetFrame.left(8), QByteArray("Art-Net", 8));   // 包头
+    QCOMPARE(quint8(artnetFrame.at(8)), quint8(0x00));        // OpCode 0x5000（小端）
+    QCOMPARE(quint8(artnetFrame.at(9)), quint8(0x50));
+    QCOMPARE(be16At(artnetFrame, 10), quint16(14));            // 协议版本
+    QCOMPARE(quint8(artnetFrame.at(12)), quint8(7));           // Sequence
+    QCOMPARE(quint8(artnetFrame.at(13)), quint8(2));           // Physical
+    QCOMPARE(quint8(artnetFrame.at(14)), quint8(3));           // SubUni
+    QCOMPARE(quint8(artnetFrame.at(15)), quint8(1));           // Net
+    QCOMPARE(be16At(artnetFrame, 16), quint16(4));             // Length（数据数量）
+    QCOMPARE(quint8(artnetFrame.at(18)), quint8(0x01));        // 数据内容
+    QCOMPARE(quint8(artnetFrame.at(19)), quint8(0x02));
+    QCOMPARE(quint8(artnetFrame.at(20)), quint8(0x00));        // 数量不足补零
+    QCOMPARE(quint8(artnetFrame.at(21)), quint8(0x00));
+
+    ls::EventPayload raw;
+    raw.method = QStringLiteral("rawHex");
+    raw.params.insert(QStringLiteral("byteCount"), 3);
+    raw.params.insert(QStringLiteral("payload"), QStringLiteral("A1 B2"));
+    const ls::EventExecutionResult rawResult =
+        executor.execute(QStringLiteral("av.cmd.play"), raw);
+    QCOMPARE(rawResult.code, int(ls::Ok));
+    const QByteArray &rawFrame = rawResult.commands.first().frame;
+    QCOMPARE(rawFrame.size(), 3);                              // 数据数量 3
+    QCOMPARE(quint8(rawFrame.at(0)), quint8(0xA1));
+    QCOMPARE(quint8(rawFrame.at(1)), quint8(0xB2));
+    QCOMPARE(quint8(rawFrame.at(2)), quint8(0x00));           // 不足补零
+
     ls::EventPluginManager::instance().clear();
     QVERIFY2(ls::EventPluginManager::instance().loadFile(LS_EVENT_PLUGIN_PATH, &error),
              qPrintable(error));

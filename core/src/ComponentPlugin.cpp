@@ -222,12 +222,13 @@ bool EventPluginManager::loadFile(const QString &path, QString *error)
         // 插件提供的方法：由宿主注册进方法表（插件与宿主各持一份 core 单例，
         // 插件自己注册会写进副本，宿主查不到）。
         const QList<ls::EventMethodSpec> methods = plugin->eventMethods(typeId);
-        if (!methods.isEmpty()) {
-            ls::EventMethodRegistry &methodRegistry = ls::EventMethodRegistry::instance();
-            for (const ls::EventMethodSpec &spec : methods)
-                methodRegistry.registerMethod(typeId, spec);
-            methodRegistry.fillSlotsFor(typeId);
-        }
+        ls::EventMethodRegistry &methodRegistry = ls::EventMethodRegistry::instance();
+        for (const ls::EventMethodSpec &spec : methods)
+            methodRegistry.registerMethod(typeId, spec);
+        // 通用方法（ArtNet 报文 / 通用十六进制报文）：插件类型同样可用。
+        // 必须在补齐预留槽位之前注册，否则没有空槽位可用。
+        methodRegistry.registerCommonMethods(typeId);
+        methodRegistry.fillSlotsFor(typeId);
 
         // 插件声明的兼容队列：把该事件类型补进对应队列的可接受事件集合，
         // 插件事件卡片才能直接拖进这些队列（如内置的「音视频播放」）。

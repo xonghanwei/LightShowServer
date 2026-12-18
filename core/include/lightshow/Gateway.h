@@ -85,6 +85,15 @@ QByteArray buildModbusRtuFrame(quint8 slaveId, quint8 functionCode, quint16 addr
                                quint16 valueOrCount, const QVector<quint16> &registers = {});
 quint16 modbusCrc16(const QByteArray &data);
 
+/**
+ * ArtNet 3 的 ArtDMX 报文：
+ * "Art-Net\0" + OpCode(0x5000, 小端) + 协议版本(14, 大端) + Sequence + Physical
+ * + SubUni + Net + Length(大端) + Data。
+ * data 为空时长度字段为 0（数据段留空，由外部输入）。
+ */
+QByteArray buildArtNetDmxPacket(quint8 sequence, quint8 physical, quint8 subUni, quint8 net,
+                                 const QByteArray &data);
+
 struct ModbusReadResult {
     int code = Ok;
     quint64 raw = 0;

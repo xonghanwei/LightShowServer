@@ -221,6 +221,70 @@ QString evaluateStringExpr(const QString &expr, const QVariantMap &params, bool 
     return QString();
 }
 
+/** 解析十六进制字节串（允许空格与 0x 前缀）。 */
+QByteArray parseHexBytes(const QString &text)
+{
+    QString cleaned = text.trimmed();
+    cleaned.remove(QLatin1Char(' '));
+    cleaned.remove(QLatin1Char(','));
+    cleaned.remove(QLatin1Char('\t'));
+    if (cleaned.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive))
+        cleaned = cleaned.mid(2);
+    if (cleaned.isEmpty() || cleaned.size() % 2 != 0)
+        return QByteArray();
+    QByteArray bytes;
+    for (int i = 0; i < cleaned.size(); i += 2) {
+        bool ok = false;
+        const int value = cleaned.mid(i, 2).toInt(&ok, 16);
+        if (!ok)
+            return QByteArray();
+        bytes.append(static_cast<char>(value));
+    }
+    return bytes;
+}
+
+/**
+ * 通用方法：与事件类型无关，任何事件都能用。
+ * - artnetDmx：按 ArtNet 3 的 ArtDMX 报文组织，数据段留空由外部输入；
+ * - rawHex：事件内容就是填入的若干十六进制字节（数据数量与内容都由事件卡片填）。
+ */
+void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &typeId)
+{
+    {
+        QVariantMap p;
+        p.insert(QStringLiteral("sequence"), pInt(0, 255, false, 0));
+        p.insert(QStringLiteral("physical"), pInt(0, 255, false, 0));
+        p.insert(QStringLiteral("subUni"), pInt(0, 15, false, 0));
+        p.insert(QStringLiteral("net"), pInt(0, 127, false, 0));
+        // 数据数量与数据内容都留空：由事件卡片（属性页）填写。
+        p.insert(QStringLiteral("dataLength"), pInt(0, 1500, false, QVariant()));
+        p.insert(QStringLiteral("data"), pString(false));
+        EventMethodSpec spec;
+        spec.typeId = typeId;
+        spec.method = QStringLiteral("artnetDmx");
+        spec.displayName = QStringLiteral("ArtNet DMX 报文");
+        // 占用末尾的扩展槽位：不挤占固定方法槽与既有预留槽（21 起）。
+        spec.slot = kEventMethodSlots - 2;
+        spec.params = p;
+        spec.frameKind = EventFrameKind::ArtNetDmx;
+        registry.registerMethod(typeId, spec);
+    }
+    {
+        QVariantMap p;
+        // 数据数量与数据内容都留空：由事件卡片（属性页）填写。
+        p.insert(QStringLiteral("byteCount"), pInt(0, 1500, false, QVariant()));
+        p.insert(QStringLiteral("payload"), pString(false));
+        EventMethodSpec spec;
+        spec.typeId = typeId;
+        spec.method = QStringLiteral("rawHex");
+        spec.displayName = QStringLiteral("通用十六进制报文");
+        spec.slot = kEventMethodSlots - 1;
+        spec.params = p;
+        spec.frameKind = EventFrameKind::RawHex;
+        registry.registerMethod(typeId, spec);
+    }
+}
+
 void registerAvMethods(EventMethodRegistry &registry)
 {
     beginMethodType(QStringLiteral("av"));
@@ -918,8 +982,18 @@ void EventMethodRegistry::registerBuiltins()
     registerWaterMethods(*this);
     registerLedMethods(*this);
 
-    for (const QString &typeId : eventMethodTypeIds())
+    for (const QString &typeId : eventMethodTypeIds()) {
+        // 通用方法（ArtNet / 通用十六进制）：每种事件类型都能用。
+        registerCommonMethodsFor(*this, typeId);
         fillAllSlots(*this, typeId);
+    }
+}
+
+void EventMethodRegistry::registerCommonMethods(const QString &typeId)
+{
+    if (typeId.isEmpty())
+        return;
+    registerCommonMethodsFor(*this, typeId);
 }
 
 QVector<quint16> encodeModbusString(const QString &text, int registerCount,
@@ -1055,6 +1129,55 @@ EventExecutionResult EventMethodExecutor::executeBySlot(const QString &typeId, i
     return execute(typeId, payload);
 }
 
+int EventMethodExecutor::executeRawFrame(const EventMethodSpec &spec, const QVariantMap &params,
+                                         QList<CommandResult> &commands) const
+{
+    QByteArray frame;
+    if (spec.frameKind == EventFrameKind::ArtNetDmx) {
+        // ArtNet：报文头按标准组织，数据段留空由外部输入（数量与内容都在属性页填）。
+        QByteArray data = parseHexBytes(params.value(QStringLiteral("data")).toString());
+        const QVariant countValue = params.value(QStringLiteral("dataLength"));
+        if (countValue.isValid() && countValue.toInt() > 0) {
+            // 填写了数据数量：不足补零、超出截断。
+            const int count = countValue.toInt();
+            if (data.size() > count)
+                data.truncate(count);
+            else
+                data.resize(count, '\0');
+        }
+        frame = buildArtNetDmxPacket(
+            static_cast<quint8>(params.value(QStringLiteral("sequence")).toInt()),
+            static_cast<quint8>(params.value(QStringLiteral("physical")).toInt()),
+            static_cast<quint8>(params.value(QStringLiteral("subUni")).toInt()),
+            static_cast<quint8>(params.value(QStringLiteral("net")).toInt()),
+            data);
+    } else {
+        // 通用方法：事件内容就是填入的若干十六进制字节。
+        QByteArray data = parseHexBytes(params.value(QStringLiteral("payload")).toString());
+        const QVariant countValue = params.value(QStringLiteral("byteCount"));
+        if (countValue.isValid() && countValue.toInt() > 0) {
+            const int count = countValue.toInt();
+            if (data.size() > count)
+                data.truncate(count);
+            else
+                data.resize(count, '\0');
+        }
+        frame = data;
+    }
+
+    if (frame.isEmpty())
+        return GwBadFrame;
+    if (!m_gateway)
+        return GwGatewayUnavailable;
+
+    CommandRequest request;
+    request.gatewayId = m_gateway->id();
+    request.rawFrame = frame;
+    const CommandResult command = m_gateway->submit(request);
+    commands.append(command);
+    return command.code;
+}
+
 int EventMethodExecutor::executeOne(const QString &typeId, const QString &method,
                                     const QVariantMap &params, QList<CommandResult> &commands,
                                     int *slot) const
@@ -1071,6 +1194,10 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
     int code = registry.validateParams(spec, effective);
     if (code != Ok)
         return code;
+
+    // 直接构造报文的方法（ArtNet / 通用十六进制）：不经过点位。
+    if (spec.frameKind != EventFrameKind::Point)
+        return executeRawFrame(spec, effective, commands);
 
     for (const PointBinding &binding : spec.bindings) {
         const QString pointName = binding.resolvePointName(effective);
