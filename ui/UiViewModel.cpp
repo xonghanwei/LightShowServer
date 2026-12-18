@@ -624,8 +624,10 @@ bool UiViewModel::saveProjectInDirectory(const QString &directory, const QString
         setError(QStringLiteral("文件名不能为空"));
         return false;
     }
-    if (!name.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
-        name += QStringLiteral(".json");
+    // 项目文件是自定义加密格式：后缀统一 .lsproj（填了别的后缀也换掉）。
+    if (name.endsWith(QStringLiteral(".lsproj"), Qt::CaseInsensitive))
+        name = name.left(name.size() - QStringLiteral(".lsproj").size());
+    name += QStringLiteral(".lsproj");
     const QDir dir(directory);
     if (!dir.exists()) {
         setError(QStringLiteral("目录不存在: ") + dir.absolutePath());
@@ -660,10 +662,10 @@ QString UiViewModel::defaultProjectPath(const QString &name) const
 {
     const QString dir = defaultProjectDirectory();
     const QString base = name.trimmed().isEmpty() ? QStringLiteral("未命名项目") : name.trimmed();
-    QString path = QDir(dir).absoluteFilePath(base + QStringLiteral(".json"));
+    QString path = QDir(dir).absoluteFilePath(base + QStringLiteral(".lsproj"));
     int index = 1;
     while (QFile::exists(path)) {
-        path = QDir(dir).absoluteFilePath(QStringLiteral("%1-%2.json").arg(base).arg(index));
+        path = QDir(dir).absoluteFilePath(QStringLiteral("%1-%2.lsproj").arg(base).arg(index));
         ++index;
     }
     return path;
@@ -677,6 +679,10 @@ bool UiViewModel::autoSaveProject()
     if (path.isEmpty()) {
         const ls::Project *project = m_app.project();
         path = defaultProjectPath(project ? project->meta.name : QString());
+    } else if (!path.endsWith(QStringLiteral(".lsproj"), Qt::CaseInsensitive)) {
+        // 打开的是旧版明文项目：自动保存时改成加密格式的后缀，别再写明文文件。
+        path = QFileInfo(path).absolutePath() + QLatin1Char('/')
+               + QFileInfo(path).completeBaseName() + QStringLiteral(".lsproj");
     }
     // 写盘前先备份上一版：自动保存会覆盖原文件，留个 .bak 便于回退。
     if (QFile::exists(path)) {
@@ -766,7 +772,7 @@ QVariantMap UiViewModel::listDirectory(const QString &path) const
     result.insert(QStringLiteral("dirs"), dirs);
 
     const QStringList fileEntries =
-        dir.entryList(QStringList{QStringLiteral("*.json")},
+        dir.entryList(QStringList{QStringLiteral("*.lsproj"), QStringLiteral("*.json")},
                       QDir::Files | QDir::NoDotAndDotDot | QDir::Readable);
     for (const QString &name : fileEntries) {
         QVariantMap entry;
@@ -821,7 +827,7 @@ QUrl UiViewModel::defaultSaveFileUrl() const
     for (const QChar &ch : illegal)
         name.replace(ch, QLatin1Char('_'));
     return QUrl::fromLocalFile(
-        QDir(defaultProjectDirectory()).absoluteFilePath(name + QStringLiteral(".json")));
+        QDir(defaultProjectDirectory()).absoluteFilePath(name + QStringLiteral(".lsproj")));
 }
 
 QString UiViewModel::configFilePath() const

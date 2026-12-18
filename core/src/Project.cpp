@@ -1,5 +1,7 @@
 #include "lightshow/Project.h"
 
+#include "lightshow/ProjectCrypto.h"
+
 #include "lightshow/Registry.h"
 
 #include <QFile>
@@ -470,12 +472,15 @@ void Project::applyPropertyDefaults()
 
 bool ProjectSerializer::save(const QString &path, const Project &project, QString *error)
 {
+    // 项目文件是加密格式：JSON 明文加密后落盘，别的工具打不开。
+    const QByteArray plain = QJsonDocument(project.toJson()).toJson(QJsonDocument::Indented);
+    const QByteArray encrypted = encryptProjectData(plain);
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::WriteOnly)) {
         if (error) *error = file.errorString();
         return false;
     }
-    file.write(QJsonDocument(project.toJson()).toJson(QJsonDocument::Indented));
+    file.write(encrypted);
     if (!file.commit()) {
         if (error) *error = file.errorString();
         return false;
@@ -487,12 +492,22 @@ std::unique_ptr<Project> ProjectSerializer::load(const QString &path, QString *e
                                                  QStringList *skipped)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         if (error) *error = file.errorString();
         return nullptr;
     }
+    QByteArray content = file.readAll();
+    if (isEncryptedProjectFile(content)) {
+        bool ok = false;
+        content = decryptProjectData(content, &ok);
+        if (!ok) {
+            if (error) *error = QStringLiteral("项目文件解密失败：文件已损坏或不是本程序保存的");
+            return nullptr;
+        }
+    }
+    // 兼容旧版明文项目文件：不是加密格式就按 JSON 读。
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QJsonDocument doc = QJsonDocument::fromJson(content, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error) *error = parseError.errorString();
         return nullptr;
@@ -517,12 +532,21 @@ bool ProjectSerializer::loadPluginConfig(const QString &path, PluginConfigData *
                                          QString *error)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         if (error) *error = file.errorString();
         return false;
     }
+    QByteArray content = file.readAll();
+    if (isEncryptedProjectFile(content)) {
+        bool ok = false;
+        content = decryptProjectData(content, &ok);
+        if (!ok) {
+            if (error) *error = QStringLiteral("项目文件解密失败：文件已损坏或不是本程序保存的");
+            return false;
+        }
+    }
     QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QJsonDocument doc = QJsonDocument::fromJson(content, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error) *error = parseError.errorString();
         return false;

@@ -300,7 +300,7 @@ ApplicationWindow {
         id: openFileDialog
         objectName: "openProjectDialog"
         title: qsTr("打开项目")
-        nameFilters: [qsTr("项目文件 (*.json)"), qsTr("所有文件 (*)")]
+        nameFilters: [qsTr("项目文件 (*.lsproj)"), qsTr("所有文件 (*)")]
         fileMode: FileDialog.OpenFile
         onAccepted: window.applyOpenProject(openFileDialog.selectedFile)
     }
@@ -310,7 +310,7 @@ ApplicationWindow {
         id: saveFileDialog
         objectName: "saveProjectDialog"
         title: qsTr("另存为")
-        nameFilters: [qsTr("项目文件 (*.json)"), qsTr("所有文件 (*)")]
+        nameFilters: [qsTr("项目文件 (*.lsproj)"), qsTr("所有文件 (*)")]
         fileMode: FileDialog.SaveFile
         defaultSuffix: "json"
         onAccepted: window.applySaveProject(saveFileDialog.selectedFile)

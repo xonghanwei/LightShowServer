@@ -1,0 +1,29 @@
+********* Start testing of TestViewModel *********
+Config: Using QtTest library 6.12.0, Qt 6.12.0 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 15.1.0), windows 11
+PASS   : TestViewModel::initTestCase()
+PASS   : TestViewModel::projectWorkflow()
+PASS   : TestViewModel::paletteCategories()
+PASS   : TestViewModel::queueNaming()
+PASS   : TestViewModel::queueCopy()
+PASS   : TestViewModel::eventEnabled()
+FAIL!  : TestViewModel::addQueueWithoutGateway() Compared values are not the same
+   Actual   (savedQueues.size()): 0
+   Expected (1)                 : 1
+D:/CodeBudd/LightShowServer/tests/tst_viewmodel.cpp(415) : failure location
+PASS   : TestViewModel::startupLogFormat()
+PASS   : TestViewModel::eventDefaultValues()
+PASS   : TestViewModel::unifiedEventProtocol()
+PASS   : TestViewModel::logFileWritten()
+FAIL!  : TestViewModel::autoSaveProject() '!queues.isEmpty()' returned FALSE. ()
+D:/CodeBudd/LightShowServer/tests/tst_viewmodel.cpp(495) : failure location
+PASS   : TestViewModel::queueGatewayAssociation()
+PASS   : TestViewModel::gatewayConfigRoundTrip()
+PASS   : TestViewModel::timelineTickRebuild()
+PASS   : TestViewModel::wallClock()
+PASS   : TestViewModel::directoryListing()
+PASS   : TestViewModel::drivesAndDefaultDirectory()
+PASS   : TestViewModel::closeProject()
+PASS   : TestViewModel::avPlaybackCardsInPalette()
+PASS   : TestViewModel::cleanupTestCase()
+Totals: 19 passed, 2 failed, 0 skipped, 0 blacklisted, 4077ms
+********* Finished testing of TestViewModel *********

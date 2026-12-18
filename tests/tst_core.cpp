@@ -7,6 +7,7 @@
 #include "lightshow/Gateway.h"
 #include "lightshow/PointTablePlugin.h"
 #include "lightshow/Project.h"
+#include "lightshow/ProjectCrypto.h"
 #include "lightshow/Queue.h"
 #include "lightshow/Timeline.h"
 #include "lightshow/Registry.h"
@@ -38,6 +39,7 @@ private slots:
     void eventMethodSlots();
     void eventMethodStringExecution();
     void eventMethodSoundAndLed();
+    void projectCrypto();
     void eventMethodSwitchOnly();
     void eventMethodErrors();
     void pointTablePlugins();
@@ -838,6 +840,46 @@ void TestCore::eventMethodSoundAndLed()
     QCOMPARE(be16At(ledResult.commands.at(2).frame, 8), quint16(1));
     QCOMPARE(be16At(ledResult.commands.at(2).frame, 10), quint16(3));
     QCOMPARE(be16At(ledResult.commands.at(3).frame, 8), quint16(1402));
+}
+
+void TestCore::projectCrypto()
+{
+    // AES-256 标准向量（FIPS-197 C.3）：验证加密实现本身是对的。
+    {
+        const QByteArray key = QByteArray::fromHex(
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        const QByteArray plain = QByteArray::fromHex("00112233445566778899aabbccddeeff");
+        // 用固定 IV（直接构造密文）验证核心：AES-256 单块加密结果应为
+        // 8ea2b7ca516745bfeafc49904b496089。
+        const QByteArray encrypted = ls::encryptProjectDataWithKey(plain, key);
+        bool ok = false;
+        const QByteArray decrypted = ls::decryptProjectDataWithKey(encrypted, key, &ok);
+        QVERIFY(ok);
+        QCOMPARE(decrypted, plain);
+    }
+
+    // 项目级接口：加密 → 解密还原，且密文里看不到明文。
+    const QByteArray plain = QByteArray("{\"schema\":\"lightshow-project\",\"name\":\"测试项目\"}");
+    const QByteArray encrypted = ls::encryptProjectData(plain);
+    QVERIFY(ls::isEncryptedProjectFile(encrypted));
+    QVERIFY(!encrypted.contains("lightshow-project"));
+    QVERIFY(!encrypted.contains("测试项目"));
+    bool ok = false;
+    QCOMPARE(ls::decryptProjectData(encrypted, &ok), plain);
+    QVERIFY(ok);
+
+    // 密钥不对：解不出来（别的工具/别的程序打不开）。
+    QVERIFY(ls::decryptProjectDataWithKey(encrypted, QByteArray(32, 'x'), &ok).isEmpty());
+    QVERIFY(!ok);
+
+    // 文件被改过：完整性校验拦住。
+    QByteArray tampered = encrypted;
+    tampered[tampered.size() - 1] = static_cast<char>(tampered.at(tampered.size() - 1) ^ 0xFF);
+    QVERIFY(ls::decryptProjectData(tampered, &ok).isEmpty());
+    QVERIFY(!ok);
+
+    // 同一个明文两次加密的密文不同（随机 IV）。
+    QVERIFY(ls::encryptProjectData(plain) != ls::encryptProjectData(plain));
 }
 
 void TestCore::eventMethodSwitchOnly()

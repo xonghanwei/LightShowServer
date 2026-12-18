@@ -1,6 +1,7 @@
 #include "UiViewModel.h"
 
 #include "lightshow/ComponentPlugin.h"
+#include "lightshow/ProjectCrypto.h"
 
 #include <QColor>
 #include <QDir>
@@ -1801,7 +1802,7 @@ void TestUi::newProjectWindowCreatesProject()
     dirField->setProperty("text", dir.path());
     auto *fileField = newWindow->findChild<QObject *>(QStringLiteral("newProjectFileNameField"));
     QVERIFY(fileField != nullptr);
-    fileField->setProperty("text", QStringLiteral("新建项目A.json"));
+    fileField->setProperty("text", QStringLiteral("新建项目A.lsproj"));
     QTest::qWait(150);
 
     // 点创建：项目建好、属性写入、文件落到指定目录。
@@ -1816,7 +1817,7 @@ void TestUi::newProjectWindowCreatesProject()
              QStringLiteral("19:30:00"));
     QCOMPARE(m_viewModel->projectProperty(QStringLiteral("showEndTime")).toString(),
              QStringLiteral("22:15:00"));
-    const QString savedPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目A.json"));
+    const QString savedPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目A.lsproj"));
     QVERIFY2(QFile::exists(savedPath), qPrintable(savedPath));
     QCOMPARE(m_viewModel->currentProjectPath(), savedPath);
 
@@ -1846,7 +1847,7 @@ void TestUi::projectFileWindowBrowsing()
     // 文件过滤器里第一项就是 json 项目文件。
     const QStringList filters = openDialog->property("nameFilters").toStringList();
     QVERIFY(!filters.isEmpty());
-    QVERIFY2(filters.first().contains("json"), qPrintable(filters.first()));
+    QVERIFY2(filters.first().contains("lsproj"), qPrintable(filters.first()));
     // 打开用 OpenFile、另存用 SaveFile，另存自动补 .json 后缀。
     QCOMPARE(openDialog->property("fileMode").toInt(), 0); // FileDialog.OpenFile
     QCOMPARE(saveDialog->property("fileMode").toInt(), 2); // FileDialog.SaveFile
@@ -1985,7 +1986,13 @@ void TestUi::saveProjectToCurrentDirectory()
 
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadOnly));
-    QVERIFY2(file.readAll().contains("改名后的项目"), "保存后的文件内容没有更新");
+    // 项目文件是加密格式：明文里读不到项目名，解密后才有。
+    const QByteArray raw = file.readAll();
+    QVERIFY2(!raw.contains("改名后的项目"), "项目文件里能读到明文");
+    bool decrypted = false;
+    const QByteArray plain = ls::decryptProjectData(raw, &decrypted);
+    QVERIFY(decrypted);
+    QVERIFY2(plain.contains("改名后的项目"), "解密后文件内容没有更新");
     QCOMPARE(m_viewModel->currentProjectPath(), path);
 }
 
@@ -2830,8 +2837,9 @@ void TestUi::projectSaveRefreshesUpdateTime()
     UiViewModel reopened;
     QVERIFY(reopened.openProject(path));
     QCOMPARE(reopened.projectProperty(QStringLiteral("createdTime")).toString(), createdBefore);
-    QCOMPARE(reopened.projectProperty(QStringLiteral("updatedTime")).toString(),
-             updatedText->property("text").toString());
+    // 更新时间：重新打开后读到的是保存时的时刻，与界面显示可能差一秒（写盘跨秒）。
+    QCOMPARE(reopened.projectProperty(QStringLiteral("updatedTime")).toString().left(16),
+             updatedText->property("text").toString().left(16));
 }
 
 /** 顶部一行：时钟与错误提示在热备卡片顶部，旧的顶部按钮条与底部状态栏都已删除。 */

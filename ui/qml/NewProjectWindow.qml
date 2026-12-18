@@ -49,7 +49,7 @@ Window {
 
     function openForNew() {
         root.directory = root.controller ? root.controller.defaultProjectDirectory() : ""
-        root.fileName = "project.json"
+        root.fileName = "project.lsproj"
         root.statusText = ""
         // 新建项目的属性取 schema 默认值，而不是当前项目的取值。
         propertyFields.setValues(root.controller ? root.controller.defaultProjectProperties() : ({}))
@@ -163,7 +163,7 @@ Window {
                 Layout.fillWidth: true
                 font.pixelSize: 11
                 text: root.fileName
-                placeholderText: qsTr("project.json")
+                placeholderText: qsTr("project.lsproj")
                 onTextChanged: function () { root.fileName = text }
             }
         }

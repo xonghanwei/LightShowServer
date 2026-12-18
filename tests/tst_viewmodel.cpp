@@ -1,6 +1,7 @@
 #include "UiViewModel.h"
 
 #include "lightshow/ComponentPlugin.h"
+#include "lightshow/ProjectCrypto.h"
 
 #include <QFile>
 #include <QHash>
@@ -151,7 +152,7 @@ void TestViewModel::projectWorkflow()
     // 加载项目配置文件后复原队列使能状态与时间属性。
     QTemporaryDir activeDir;
     QVERIFY(activeDir.isValid());
-    const QString activePath = activeDir.path() + QStringLiteral("/active.json");
+    const QString activePath = activeDir.path() + QStringLiteral("/active.lsproj");
     QVERIFY(vm.saveProject(activePath));
     UiViewModel activeVm;
     QVERIFY(activeVm.openProject(activePath));
@@ -172,7 +173,7 @@ void TestViewModel::projectWorkflow()
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString path = dir.path() + QStringLiteral("/p5.json");
+    const QString path = dir.path() + QStringLiteral("/p5.lsproj");
     QVERIFY(vm.saveProject(path));
 
     UiViewModel reopened;
@@ -238,7 +239,7 @@ void TestViewModel::queueNaming()
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString path = dir.path() + QStringLiteral("/rename.json");
+    const QString path = dir.path() + QStringLiteral("/rename.lsproj");
     QVERIFY(vm.saveProject(path));
     UiViewModel reopened;
     QVERIFY(reopened.openProject(path));
@@ -333,7 +334,7 @@ void TestViewModel::addQueueWithoutGateway()
     // 构造一个没有任何网关的项目配置。
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString path = dir.path() + QStringLiteral("/no-gateway.json");
+    const QString path = dir.path() + QStringLiteral("/no-gateway.lsproj");
 
     QJsonObject project;
     project.insert(QStringLiteral("id"), QStringLiteral("no-gw"));
@@ -384,7 +385,7 @@ void TestViewModel::addQueueWithoutGateway()
     QJsonArray gatewayArray;
     gatewayArray.append(disabledGateway);
     root.insert(QStringLiteral("gateways"), gatewayArray);
-    const QString disabledPath = dir.path() + QStringLiteral("/disabled-gateway.json");
+    const QString disabledPath = dir.path() + QStringLiteral("/disabled-gateway.lsproj");
     QFile disabledFile(disabledPath);
     QVERIFY(disabledFile.open(QIODevice::WriteOnly | QIODevice::Text));
     disabledFile.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -405,11 +406,15 @@ void TestViewModel::addQueueWithoutGateway()
     QVERIFY(okVm.addEvent(okQueueId, QStringLiteral("light"), 3000));
     QCOMPARE(okVm.queues().first().toMap().value(QStringLiteral("events")).toList().size(), 1);
 
-    const QString savedPath = dir.path() + QStringLiteral("/saved.json");
+    const QString savedPath = dir.path() + QStringLiteral("/saved.lsproj");
     QVERIFY(okVm.saveProject(savedPath));
     QFile saved(savedPath);
-    QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
-    const QJsonObject savedRoot = QJsonDocument::fromJson(saved.readAll()).object();
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    // 项目文件是加密格式：读出来先解密。
+    bool decrypted = false;
+    const QByteArray plain = ls::decryptProjectData(saved.readAll(), &decrypted);
+    QVERIFY(decrypted);
+    const QJsonObject savedRoot = QJsonDocument::fromJson(plain).object();
     const QJsonArray savedQueues = savedRoot.value(QStringLiteral("queues")).toArray();
     QCOMPARE(savedQueues.size(), 1);
     const QJsonObject savedQueue = savedQueues.first().toObject();
@@ -479,7 +484,7 @@ void TestViewModel::autoSaveProject()
 
     // 新建项目：立即保存到默认目录，文件随之生成。
     QVERIFY(vm.newProject(QStringLiteral("自动保存")));
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("自动保存.json"));
+    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("自动保存.lsproj"));
     QVERIFY2(QFile::exists(path), qPrintable(path));
 
     // 改动后自动保存：加了事件，等延时合并写盘后文件里应能看到事件。
@@ -488,13 +493,26 @@ void TestViewModel::autoSaveProject()
     QVERIFY(vm.addEvent(queueId, QStringLiteral("light"), 0));
     QTest::qWait(2600);
     QFile file(path);
-    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    bool decrypted = false;
+    const QByteArray plain = ls::decryptProjectData(file.readAll(), &decrypted);
+    QVERIFY(decrypted);
+    const QJsonObject root = QJsonDocument::fromJson(plain).object();
     const QJsonArray queues = root.value(QStringLiteral("queues")).toArray();
     QVERIFY(!queues.isEmpty());
     QVERIFY2(!queues.first().toObject().value(QStringLiteral("events")).toArray().isEmpty(),
              "自动保存后文件里没有事件");
     file.close();
+
+    // 项目文件是加密格式：直接打开看不到 JSON 内容，别的工具打不开。
+    {
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        const QByteArray bytes = raw.readAll();
+        QVERIFY2(!bytes.contains("lightshow-project"), "项目文件里能读到明文 JSON");
+        QVERIFY2(!bytes.contains("\"queues\""), "项目文件里能读到明文 JSON");
+        QVERIFY(ls::isEncryptedProjectFile(bytes));
+    }
 
     // 关闭程序前再存一次（自动保存接口本身可用）。
     QVERIFY(vm.autoSaveProject());
@@ -642,7 +660,7 @@ void TestViewModel::gatewayConfigRoundTrip()
     // 保存与重新加载后配置保持一致。
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString path = dir.path() + QStringLiteral("/gateway.json");
+    const QString path = dir.path() + QStringLiteral("/gateway.lsproj");
     QVERIFY(vm.saveProject(path));
     UiViewModel reopened;
     QVERIFY(reopened.openProject(path));
@@ -758,7 +776,7 @@ void TestViewModel::directoryListing()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     QVERIFY(QDir().mkpath(dir.filePath(QStringLiteral("子目录"))));
-    QFile json(dir.filePath(QStringLiteral("项目.json")));
+    QFile json(dir.filePath(QStringLiteral("项目.lsproj")));
     QVERIFY(json.open(QIODevice::WriteOnly));
     json.write("{}");
     json.close();
@@ -780,7 +798,7 @@ void TestViewModel::directoryListing()
     const QVariantList files = info.value(QStringLiteral("files")).toList();
     QCOMPARE(files.size(), 1);
     QCOMPARE(files.first().toMap().value(QStringLiteral("name")).toString(),
-             QStringLiteral("项目.json"));
+             QStringLiteral("项目.lsproj"));
 
     // 不存在的目录也返回同样的结构（清单为空）。
     const QVariantMap missing = vm.listDirectory(dir.filePath(QStringLiteral("没有这个目录")));
@@ -789,7 +807,7 @@ void TestViewModel::directoryListing()
     QVERIFY(missing.value(QStringLiteral("files")).toList().isEmpty());
 
     // 保存后当前项目路径被记住：默认目录就是它所在的文件夹。
-    const QString saved = dir.filePath(QStringLiteral("已保存.json"));
+    const QString saved = dir.filePath(QStringLiteral("已保存.lsproj"));
     QVERIFY(vm.newProject(QStringLiteral("目录测试项目")));
     QVERIFY(vm.saveProject(saved));
     QCOMPARE(vm.currentProjectPath(), saved);
@@ -835,12 +853,12 @@ void TestViewModel::drivesAndDefaultDirectory()
 
     // 对话框只把 URL 交给后端：路径转换与读写都在 C++ 侧完成。
     QVERIFY(vm.newProject(QStringLiteral("URL 测试项目")));
-    const QString projectPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("打开测试.json"));
+    const QString projectPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("打开测试.lsproj"));
     QVERIFY(vm.saveProjectUrl(QUrl::fromLocalFile(projectPath)));
     QCOMPARE(vm.currentProjectPath(), projectPath);
     QVERIFY(QFile::exists(projectPath));
 
-    const QString otherPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("另存测试.json"));
+    const QString otherPath = QDir(dir.path()).absoluteFilePath(QStringLiteral("另存测试.lsproj"));
     QVERIFY(vm.saveProjectUrl(QUrl::fromLocalFile(otherPath)));
     QCOMPARE(vm.currentProjectPath(), otherPath);
     QVERIFY(QFile::exists(otherPath));
@@ -862,17 +880,17 @@ void TestViewModel::drivesAndDefaultDirectory()
 
     // 另存为的默认文件名：项目名 + .json。
     QCOMPARE(vm.defaultSaveFileUrl(),
-             QUrl::fromLocalFile(QDir(dir.path()).absoluteFilePath(QStringLiteral("URL 测试项目.json"))));
+             QUrl::fromLocalFile(QDir(dir.path()).absoluteFilePath(QStringLiteral("URL 测试项目.lsproj"))));
 
     // 目录 + 文件名保存：路径拼接与 .json 后缀都在后端。
     QVERIFY(vm.saveProjectInDirectory(dir.path(), QStringLiteral("新建项目")));
     QCOMPARE(vm.currentProjectPath(),
-             QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目.json")));
-    QVERIFY(QFile::exists(QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目.json"))));
+             QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目.lsproj")));
+    QVERIFY(QFile::exists(QDir(dir.path()).absoluteFilePath(QStringLiteral("新建项目.lsproj"))));
 
     // 目录不存在时失败并给出错误信息。
     QVERIFY(!vm.saveProjectInDirectory(QDir(dir.path()).filePath(QStringLiteral("没有")),
-                                       QStringLiteral("x.json")));
+                                       QStringLiteral("x.lsproj")));
     QVERIFY(!vm.lastError().isEmpty());
 }
 

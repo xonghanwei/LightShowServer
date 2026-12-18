@@ -1,5 +1,7 @@
 #include "lightshow/Application.h"
 
+#include "lightshow/ProjectCrypto.h"
+
 #include "lightshow/ComponentPlugin.h"
 #include "lightshow/EventMethod.h"
 #include "lightshow/PointTablePlugin.h"
@@ -1045,12 +1047,15 @@ bool ShowApplication::saveProject(const QString &path, QString *error)
     }
     obj.insert(QStringLiteral("queues"), queues);
 
+    // 项目文件是加密格式：JSON 明文加密后落盘，别的工具打不开。
+    const QByteArray plain = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    const QByteArray encrypted = ls::encryptProjectData(plain);
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::WriteOnly)) {
         if (error) *error = file.errorString();
         return false;
     }
-    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+    file.write(encrypted);
     if (!file.commit()) {
         if (error) *error = file.errorString();
         return false;
