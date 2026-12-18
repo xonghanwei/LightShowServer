@@ -28,6 +28,7 @@ private slots:
     void startupLogFormat();
     void eventDefaultValues();
     void unifiedEventProtocol();
+    void autoSaveProject();
     void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
     void timelineTickRebuild();
@@ -466,6 +467,38 @@ void TestViewModel::eventDefaultValues()
     }
     // 方法名与槽位也落在事件对象里。
     QVERIFY(!vm.eventProperty(queueId, eventId, QStringLiteral("protocol")).toString().isEmpty());
+}
+
+void TestViewModel::autoSaveProject()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    UiViewModel vm;
+    QVERIFY(vm.setDefaultProjectDirectory(dir.path()));
+
+    // 新建项目：立即保存到默认目录，文件随之生成。
+    QVERIFY(vm.newProject(QStringLiteral("自动保存")));
+    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("自动保存.json"));
+    QVERIFY2(QFile::exists(path), qPrintable(path));
+
+    // 改动后自动保存：加了事件，等延时合并写盘后文件里应能看到事件。
+    QVERIFY(vm.addQueue(QStringLiteral("light")));
+    const QString queueId = vm.queues().first().toMap().value(QStringLiteral("id")).toString();
+    QVERIFY(vm.addEvent(queueId, QStringLiteral("light"), 0));
+    QTest::qWait(2600);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonArray queues = root.value(QStringLiteral("queues")).toArray();
+    QVERIFY(!queues.isEmpty());
+    QVERIFY2(!queues.first().toObject().value(QStringLiteral("events")).toArray().isEmpty(),
+             "自动保存后文件里没有事件");
+    file.close();
+
+    // 关闭程序前再存一次（自动保存接口本身可用）。
+    QVERIFY(vm.autoSaveProject());
+    // 备份文件：自动保存会覆盖原文件，留一份 .bak 便于回退。
+    QVERIFY(QFile::exists(path + QStringLiteral(".bak")));
 }
 
 void TestViewModel::unifiedEventProtocol()

@@ -154,6 +154,8 @@ public:
     Q_INVOKABLE bool setQueueGateway(const QString &queueId, const QString &gatewayId);
     /** 设置统一协议（写程序配置文件，重启或立即生效）。 */
     Q_INVOKABLE bool setEventProtocol(const QString &protocol);
+    /** 自动保存当前项目：改动后延时自动存，程序关闭前也存一次。 */
+    Q_INVOKABLE bool autoSaveProject();
     /** 队列内的事件列表（供队列属性窗口展示）。 */
     Q_INVOKABLE QVariantList queueEvents(const QString &queueId) const;
     /** 复制队列（含事件），副本追加到末尾，名称加“副本”。 */
@@ -198,6 +200,10 @@ private slots:
     QString readEventProtocolFromConfig() const;
     /** 把统一协议应用到方法表：所有事件都用这个协议对应的方法。 */
     void applyEventProtocol(const QString &protocol);
+    /** 标记项目有改动：稍后自动保存（延时合并，避免频繁写盘）。 */
+    void markProjectDirty();
+    /** 新项目的默认保存路径：默认目录下同名时自动加序号。 */
+    QString defaultProjectPath(const QString &name) const;
     void onCoreLog(int level, const QString &message);
     void onClockTick(qint64 nowMs, qint64 prevMs);
     void onTimelineConfigChanged();
@@ -235,6 +241,8 @@ private:
     QTimer m_refreshTimer;
     QElapsedTimer m_lastTimelineRefresh;
     QString m_currentProjectPath;   // 当前项目文件路径（打开/保存后更新）
+    QTimer m_autoSaveTimer;         // 自动保存延时：改动后合并写盘
+    bool m_projectDirty = false;    // 项目有未保存的改动
     QString m_defaultDirectory;     // 配置文件里的默认项目保存目录
     // 核心放最后声明 → 最先销毁：它析构时（停演等）仍会发信号，
     // 那时上面这些成员都还活着，回调不会碰到已释放的内存。

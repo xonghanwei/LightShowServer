@@ -283,5 +283,8 @@ int main(int argc, char *argv[])
         const int delay = qBound(100, parser.value(QStringLiteral("smoke-ms")).toInt(), 60000);
         QTimer::singleShot(delay, &app, &QGuiApplication::quit);
     }
+    // 关闭程序前自动保存当前项目：有改动也不丢。
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &viewModel,
+                     [&viewModel]() { viewModel.autoSaveProject(); });
     return app.exec();
 }

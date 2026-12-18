@@ -158,6 +158,10 @@ UiViewModel::UiViewModel(QObject *parent)
             this, &UiViewModel::onTimelineConfigChanged);
     m_refreshTimer.start();
     loadDefaultDirectory();
+    // 自动保存：改动后延时合并写盘；程序关闭时再存一次。
+    m_autoSaveTimer.setSingleShot(true);
+    m_autoSaveTimer.setInterval(2000);
+    connect(&m_autoSaveTimer, &QTimer::timeout, this, &UiViewModel::autoSaveProject);
     refreshAll();
     // 启动日志：程序起来了先记一条，后面的加载过程按顺序追加。
     onCoreLog(1, QStringLiteral("程序已启动"));
@@ -545,6 +549,9 @@ bool UiViewModel::openProject(const QString &path)
     m_currentProjectPath = path;
     refreshPalette();
     refreshAll();
+    // 打开后立即保存一次：把加载后规范化过的内容写回文件。
+    saveProject(path);
+    m_projectDirty = false;
     return true;
 }
 
@@ -598,6 +605,48 @@ bool UiViewModel::saveProject(const QString &path)
     // 保存刷新了项目的「更新时间」：卡片上的属性行立刻显示新的时间。
     refreshProjectInfo();
     onCoreLog(1, QStringLiteral("项目已保存: ") + path);
+    return true;
+}
+
+void UiViewModel::markProjectDirty()
+{
+    if (!m_app.project())
+        return;
+    m_projectDirty = true;
+    m_autoSaveTimer.start();
+}
+
+QString UiViewModel::defaultProjectPath(const QString &name) const
+{
+    const QString dir = defaultProjectDirectory();
+    const QString base = name.trimmed().isEmpty() ? QStringLiteral("未命名项目") : name.trimmed();
+    QString path = QDir(dir).absoluteFilePath(base + QStringLiteral(".json"));
+    int index = 1;
+    while (QFile::exists(path)) {
+        path = QDir(dir).absoluteFilePath(QStringLiteral("%1-%2.json").arg(base).arg(index));
+        ++index;
+    }
+    return path;
+}
+
+bool UiViewModel::autoSaveProject()
+{
+    if (!m_app.project())
+        return false;
+    QString path = m_currentProjectPath;
+    if (path.isEmpty()) {
+        const ls::Project *project = m_app.project();
+        path = defaultProjectPath(project ? project->meta.name : QString());
+    }
+    // 写盘前先备份上一版：自动保存会覆盖原文件，留个 .bak 便于回退。
+    if (QFile::exists(path)) {
+        QFile::remove(path + QStringLiteral(".bak"));
+        QFile::copy(path, path + QStringLiteral(".bak"));
+    }
+    if (!saveProject(path))
+        return false;
+    m_projectDirty = false;
+    onCoreLog(0, QStringLiteral("已自动保存: ") + path);
     return true;
 }
 
@@ -799,6 +848,10 @@ bool UiViewModel::newProject(const QString &name)
         return false;
     }
     refreshAll();
+    // 新建后立即保存到默认路径：之后的改动自动写回这个文件。
+    const QString path = defaultProjectPath(name);
+    saveProject(path);
+    m_projectDirty = false;
     return true;
 }
 
@@ -892,6 +945,7 @@ bool UiViewModel::setProjectProperties(const QVariantMap &changes)
     m_app.setProjectProperties(changes);
     // 通知界面：项目卡片的属性行立刻按新值刷新。
     refreshProjectInfo();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1037,6 +1091,7 @@ bool UiViewModel::applyGatewayConfigs(const QVariantList &gateways)
         return false;
     }
     refreshProjectInfo();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1062,6 +1117,7 @@ bool UiViewModel::setQueueColor(const QString &queueId, const QString &color)
         return false;
     queue->setColor(ls::colorFromString(color, queue->color()));
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1094,6 +1150,7 @@ bool UiViewModel::setQueueGateway(const QString &queueId, const QString &gateway
     }
     queue->setGatewayId(gatewayId);
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1127,6 +1184,7 @@ bool UiViewModel::setQueueEnabled(const QString &queueId, bool enabled)
         }
     }
     emit queuesChanged();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1149,6 +1207,7 @@ bool UiViewModel::setQueueName(const QString &queueId, const QString &name)
     }
     emit queuesChanged();
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1207,6 +1266,7 @@ bool UiViewModel::copyQueue(const QString &queueId)
         return false;
     }
     refreshAll();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1374,6 +1434,7 @@ bool UiViewModel::addQueue(const QString &typeId)
         return false;
     }
     refreshAll();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1385,6 +1446,7 @@ bool UiViewModel::removeQueue(const QString &queueId)
         return false;
     }
     refreshAll();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1418,6 +1480,7 @@ bool UiViewModel::setQueueWidth(const QString &queueId, double widthPx)
     ui.sizePx.setWidth(qBound(240.0, widthPx, 20000.0));
     queue->setUiSpec(ui);
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1458,6 +1521,7 @@ bool UiViewModel::addEvent(const QString &queueId, const QString &typeId, double
     }
     event.release();
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1519,6 +1583,7 @@ bool UiViewModel::removeEvent(const QString &queueId, const QString &eventId)
         return false;
     }
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
 
@@ -1766,5 +1831,6 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
     uiObject.insert(QStringLiteral("typeId"), event->typeId());
     event->setUiSpec(ls::UiVisualSpec::fromJson(uiObject));
     refreshQueues();
+        markProjectDirty();   // 有改动：稍后自动保存
     return true;
 }
