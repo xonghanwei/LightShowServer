@@ -15,8 +15,9 @@ Rectangle {
     /** 顶部一行显示的错误提示。 */
     property string errorText: ""
 
-    // 卡片高度由内容决定：列布局算出两行表单的实际高度。
-    implicitHeight: column.implicitHeight + 8
+    // 卡片高度由内容决定：列布局算出表单的实际高度。
+    // 底部多留 18px：数值框的上下箭头比行高略高，留少了会被卡片外框切掉。
+    implicitHeight: column.implicitHeight + 18
     Layout.preferredHeight: implicitHeight
     Layout.minimumHeight: implicitHeight
     radius: 4
