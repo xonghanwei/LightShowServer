@@ -44,6 +44,34 @@ QString eventFieldLabel(const QString &key)
     return labels.value(key, key);
 }
 
+/** 协议字段按十六进制显示：固定字节数、补零、大写（Modbus 报文里就是十六进制）。 */
+QString hexTextOf(const QVariant &value, int bytes)
+{
+    bool ok = false;
+    const int number = value.toInt(&ok);
+    if (!ok)
+        return value.toString();
+    return QStringLiteral("%1").arg(number, bytes * 2, 16, QLatin1Char('0')).toUpper();
+}
+
+/** 解析用户填的十六进制（允许 0x 前缀与空格）。 */
+bool parseHexText(const QString &text, int *value)
+{
+    QString cleaned = text.trimmed();
+    if (cleaned.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive))
+        cleaned = cleaned.mid(2);
+    cleaned.remove(QLatin1Char(' '));
+    if (cleaned.isEmpty())
+        return false;
+    bool ok = false;
+    const int number = cleaned.toInt(&ok, 16);
+    if (!ok)
+        return false;
+    if (value)
+        *value = number;
+    return true;
+}
+
 QVariantMap eventPayloadFields(const ls::EventPayload &payload)
 {
     QVariantMap result;
@@ -1449,6 +1477,7 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
         QString fieldType = key == QStringLiteral("timeMs") ? QStringLiteral("time")
                                                             : QStringLiteral("text");
         QVariantList options;
+        QString placeholder;
         if (key.startsWith(QStringLiteral("params."))) {
             // 参数显示名与取值约束由方法定义给出（插件按协议写）：
             // choice=枚举选择，int/number=数值输入（按 min/max 校验），readonly=只读。
@@ -1463,11 +1492,14 @@ QVariantList UiViewModel::eventFields(const QString &queueId, const QString &eve
             } else if (paramType == QStringLiteral("readonly")) {
                 fieldType = QStringLiteral("readonly");
             }
+            if (paramDef.value(QStringLiteral("format")).toString() == QStringLiteral("hex"))
+                placeholder = QStringLiteral("十六进制");
         }
         field.insert(QStringLiteral("label"), label);
         // 触发时间按时间轴时刻填写：输入框给出 HH:mm:ss 占位提示。
         field.insert(QStringLiteral("type"), fieldType);
         field.insert(QStringLiteral("options"), options);
+        field.insert(QStringLiteral("placeholder"), placeholder);
         fields.append(field);
     }
     // 事件标识：只读，让页面能看清当前编辑的是哪个事件。
@@ -1506,8 +1538,16 @@ QVariant UiViewModel::eventProperty(const QString &queueId, const QString &event
         return payload.value(field);
 
     // 方法参数（协议级配置）：从 payload.params 里取。
-    if (field.startsWith(QStringLiteral("params.")))
-        return event->payload().params.value(field.mid(7));
+    if (field.startsWith(QStringLiteral("params."))) {
+        const QString paramName = field.mid(7);
+        const QVariant value = event->payload().params.value(paramName);
+        const ls::EventMethodSpec spec = ls::EventMethodRegistry::instance()
+                                             .find(event->typeId(), event->payload().method);
+        const QVariantMap paramDef = spec.params.value(paramName).toMap();
+        if (paramDef.value(QStringLiteral("format")).toString() == QStringLiteral("hex"))
+            return hexTextOf(value, paramDef.value(QStringLiteral("bytes"), 2).toInt());
+        return value;
+    }
 
     const QVariantMap ui = event->uiSnapshot().toJson().toVariantMap();
     return ui.value(field);
@@ -1594,6 +1634,13 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
                 }
                 if (!matched)
                     continue;
+            } else if (paramDef.value(QStringLiteral("format")).toString()
+                       == QStringLiteral("hex")) {
+                // 协议字段按十六进制填写：解析后存数值（发报文用数值）。
+                int number = 0;
+                if (!parseHexText(value.toString(), &number))
+                    continue;
+                payload.params.insert(paramName, number);
             } else if (paramType == QStringLiteral("int")
                        || paramType == QStringLiteral("number")) {
                 bool ok = false;

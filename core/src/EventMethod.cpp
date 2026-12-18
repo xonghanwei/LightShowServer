@@ -875,6 +875,8 @@ int EventMethodRegistry::validateParams(const EventMethodSpec &spec, const QVari
             continue;
         if (type == QStringLiteral("readonly"))
             continue;   // 只读展示位（如 MBAP 头的事务标识/长度），不参与执行
+        if (type == QStringLiteral("choice"))
+            continue;   // 枚举参数：值是选项里的实际值（数字或文本），不做数值校验
         if (type == QStringLiteral("bool")) {
             if (value.typeId() == QMetaType::Bool)
                 continue;
@@ -1143,6 +1145,13 @@ int EventMethodExecutor::executeOne(const QString &typeId, const QString &method
             const double fc = fcValue.toDouble(&ok);
             if (ok)
                 request.functionCode = qBound(0, qRound(fc), 0xFF);
+        }
+        // 协议（Modbus TCP / Modbus RTU）：覆盖网关配置的协议。
+        if (!binding.transportExpr.isEmpty()) {
+            bool ok = false;
+            const QVariant transportValue = evaluateStringExpr(binding.transportExpr, effective, &ok);
+            if (ok)
+                request.transport = transportValue.toString();
         }
         if (binding.action != PointAction::Read) {
             bool ok = false;

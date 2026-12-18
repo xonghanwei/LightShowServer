@@ -43,6 +43,8 @@ struct PointBinding {
     QString slaveExpr;
     /** 功能码来自参数（如 "params.function"）：覆盖按点位类型推导的功能码。 */
     QString functionCodeExpr;
+    /** 协议来自参数（如 "params.transport"）：Modbus TCP / Modbus RTU。 */
+    QString transportExpr;
     /** 按 FC16（写多个寄存器）下发：即使只写 1 个寄存器也用 0x10，与设备协议一致。 */
     bool blockWrite = false;
 

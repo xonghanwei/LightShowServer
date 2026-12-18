@@ -1400,7 +1400,7 @@ void TestCore::avPlaybackModbusFrame()
     // 宿主的方法表里应有该卡片的方法（插件提供，由宿主注册）。
     const ls::EventMethodSpec spec =
         ls::EventMethodRegistry::instance().find(QStringLiteral("av.cmd.play"),
-                                                 QStringLiteral("writeCommand"));
+                                                 QStringLiteral("writeMultipleRegisters"));
     QVERIFY(spec.isValid());
     QCOMPARE(spec.slot, 1);
     QVERIFY(spec.params.contains(QStringLiteral("address")));
@@ -1417,7 +1417,7 @@ void TestCore::avPlaybackModbusFrame()
     ls::EventMethodExecutor executor(&gateway, gateway.pointTable());
 
     ls::EventPayload payload;
-    payload.method = QStringLiteral("writeCommand");
+    payload.method = QStringLiteral("writeMultipleRegisters");
     payload.params.insert(QStringLiteral("address"), 3);
     payload.params.insert(QStringLiteral("value"), 258);
     const ls::EventExecutionResult result =
@@ -1435,9 +1435,33 @@ void TestCore::avPlaybackModbusFrame()
     QCOMPARE(be16At(frame, 13), quint16(258));     // 寄存器数据
     QCOMPARE(frame.size(), 15);                    // MBAP 7 + PDU 8（功能码 1 + 地址 2 + 数量 2 + 字节数 1 + 数据 2）
 
+    // Modbus RTU：无 MBAP 头，末尾带 CRC16；单元标识符在最前。
+    ls::EventPayload rtuPayload;
+    rtuPayload.method = QStringLiteral("writeMultipleRegisters");
+    rtuPayload.params.insert(QStringLiteral("address"), 3);
+    rtuPayload.params.insert(QStringLiteral("slave"), 9);
+    rtuPayload.params.insert(QStringLiteral("transport"), QStringLiteral("Modbus RTU"));
+    rtuPayload.params.insert(QStringLiteral("value"), 258);
+    const ls::EventExecutionResult rtuResult =
+        executor.execute(QStringLiteral("av.cmd.play"), rtuPayload);
+    QCOMPARE(rtuResult.code, int(ls::Ok));
+    const QByteArray &rtuFrame = rtuResult.commands.first().frame;
+    QCOMPARE(quint8(rtuFrame.at(0)), quint8(9));        // 单元标识符（从机地址）
+    QCOMPARE(quint8(rtuFrame.at(1)), quint8(0x10));      // 功能码 16
+    QCOMPARE(be16At(rtuFrame, 2), quint16(3));          // 起始地址
+    QCOMPARE(be16At(rtuFrame, 4), quint16(1));          // 寄存器数量
+    QCOMPARE(quint8(rtuFrame.at(6)), quint8(2));         // 字节数
+    QCOMPARE(be16At(rtuFrame, 7), quint16(258));        // 寄存器数据
+    // 地址 1 + 功能码 1 + 起始地址 2 + 数量 2 + 字节数 1 + 数据 2 + CRC16 2
+    QCOMPARE(rtuFrame.size(), 11);
+    // RTU 的 CRC16 低字节在前。
+    QCOMPARE(ls::modbusCrc16(rtuFrame.left(rtuFrame.size() - 2)),
+             static_cast<quint16>((quint8(rtuFrame.at(rtuFrame.size() - 1)) << 8)
+                                  | quint8(rtuFrame.at(rtuFrame.size() - 2))));
+
     // 从机地址（MBAP 单元标识符）可覆盖：填了就用填的。
     ls::EventPayload withSlave;
-    withSlave.method = QStringLiteral("writeCommand");
+    withSlave.method = QStringLiteral("writeMultipleRegisters");
     withSlave.params.insert(QStringLiteral("address"), 5);
     withSlave.params.insert(QStringLiteral("slave"), 9);
     withSlave.params.insert(QStringLiteral("value"), 1);
@@ -1448,7 +1472,7 @@ void TestCore::avPlaybackModbusFrame()
 
     // 功能码选「写单个寄存器」(0x06)：帧格式随之改变（功能码 + 地址 + 值）。
     ls::EventPayload singleRegister;
-    singleRegister.method = QStringLiteral("writeCommand");
+    singleRegister.method = QStringLiteral("writeMultipleRegisters");
     singleRegister.params.insert(QStringLiteral("address"), 3);
     singleRegister.params.insert(QStringLiteral("function"), 6);
     singleRegister.params.insert(QStringLiteral("value"), 258);

@@ -3145,10 +3145,14 @@ void TestUi::avPlaybackEventProperties()
 
     // 从机地址默认留空（按设备填写），起始地址默认按 01 起顺序预置（加载文件 → 1）。
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("method")).toString(),
-             QStringLiteral("writeCommand"));
+             QStringLiteral("writeMultipleRegisters"));
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.slave")).toString(),
              QString());
-    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toInt(), 1);
+    // 协议字段按十六进制显示：起始地址 1 → 0001（2 字节）。
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toString(),
+             QStringLiteral("0001"));
+    // 功能码用枚举（标签是十六进制写法）。
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.function")).toInt(), 16);
 
     // 加载文件的寄存器数据是数值（文件索引）。
     QVariantMap valueField;
@@ -3208,6 +3212,13 @@ void TestUi::avPlaybackEventProperties()
             continue;
         QCOMPARE(item.value(QStringLiteral("type")).toString(), QStringLiteral("text"));
     }
+
+    // 起始地址按十六进制填写：填 "000A" 存 10。
+    QVariantMap addressChange;
+    addressChange.insert(QStringLiteral("params.address"), QStringLiteral("000A"));
+    QVERIFY(m_viewModel->setEventProperties(queueId, eventId, addressChange));
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.address")).toString(),
+             QStringLiteral("000A"));
 
     // 选「关」后存的是寄存器实际值 0。
     QVariantMap changes;

@@ -1,0 +1,10 @@
+********* Start testing of TestCore *********
+Config: Using QtTest library 6.12.0, Qt 6.12.0 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 15.1.0), windows 11
+PASS   : TestCore::initTestCase()
+FAIL!  : TestCore::avPlaybackModbusFrame() Compared values are not the same
+   Actual   (ls::modbusCrc16(rtuFrame.left(rtuFrame.size() - 2)))                                                             : 62017
+   Expected (static_cast<quint16>((quint8(rtuFrame.at(rtuFrame.size() - 2)) << 8) | quint8(rtuFrame.at(rtuFrame.size() - 1)))): 16882
+D:/CodeBudd/LightShowServer/tests/tst_core.cpp(1457) : failure location
+PASS   : TestCore::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 106ms
+********* Finished testing of TestCore *********

@@ -110,6 +110,7 @@ struct CommandRequest {
     int address = -1;                    // >=0 时覆盖点位地址（协议级配置的 Modbus 起始地址）
     int slaveId = -1;                    // >=0 时覆盖网关点表里的从机地址
     int functionCode = 0;                // >0 时覆盖按点位类型推导的功能码
+    QString transport;                    // 非空=按此协议组帧（Modbus TCP / Modbus RTU）
     int timeoutMs = 1000;
 };
 

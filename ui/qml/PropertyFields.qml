@@ -121,7 +121,8 @@ Item {
                     enabled: root.editable
                     // 文本只做一次性初始赋值：之后由用户输入单向写回取值。
                     text: ""
-                    placeholderText: modelData.type === "time" ? "HH:mm:ss" : ""
+                    placeholderText: modelData.type === "time" ? "HH:mm:ss"
+                                  : (modelData.placeholder || "")
                     Component.onCompleted: fieldInput.text = root.valueText(modelData.key)
                     onTextChanged: function () {
                         root.setValue(modelData.key, text)

@@ -70,6 +70,8 @@ QVariantMap addressParam(int defaultAddress)
     def.insert(QStringLiteral("max"), 65535);
     def.insert(QStringLiteral("default"), defaultAddress);
     def.insert(QStringLiteral("label"), QStringLiteral("起始地址"));
+    def.insert(QStringLiteral("format"), QStringLiteral("hex"));   // Modbus 报文按十六进制填
+    def.insert(QStringLiteral("bytes"), 2);
     return def;
 }
 
@@ -148,7 +150,33 @@ QVariantMap readonlyParam(const QString &label, const QString &value)
     return def;
 }
 
-/** 从机地址（MBAP 单元标识符）：默认留空，由用户按设备填写；留空用网关配置。 */
+/** 只读的十六进制位（寄存器数量 01、寄存器长度 02 等）。 */
+QVariantMap readonlyHexParam(const QString &label, int value, int bytes)
+{
+    QVariantMap def = readonlyParam(label, QString());
+    def.insert(QStringLiteral("format"), QStringLiteral("hex"));
+    def.insert(QStringLiteral("bytes"), bytes);
+    def.insert(QStringLiteral("default"), value);
+    return def;
+}
+
+/** 协议：Modbus TCP（带 MBAP 头）或 Modbus RTU（带 CRC16）。 */
+QVariantMap transportParam()
+{
+    QVariantMap def;
+    def.insert(QStringLiteral("type"), QStringLiteral("choice"));
+    def.insert(QStringLiteral("options"), QVariantList {
+        QVariantMap { { QStringLiteral("value"), QStringLiteral("Modbus TCP") },
+                      { QStringLiteral("label"), QStringLiteral("Modbus TCP（MBAP 头）") } },
+        QVariantMap { { QStringLiteral("value"), QStringLiteral("Modbus RTU") },
+                      { QStringLiteral("label"), QStringLiteral("Modbus RTU（CRC16）") } },
+    });
+    def.insert(QStringLiteral("default"), QStringLiteral("Modbus TCP"));
+    def.insert(QStringLiteral("label"), QStringLiteral("协议"));
+    return def;
+}
+
+/** 从机地址（= MBAP 单元标识符）：默认留空，由用户按设备填写；留空用网关配置。 */
 QVariantMap slaveParam()
 {
     QVariantMap def;
@@ -158,6 +186,8 @@ QVariantMap slaveParam()
     def.insert(QStringLiteral("max"), 247);
     def.insert(QStringLiteral("default"), QVariant());   // 留空：按设备填写
     def.insert(QStringLiteral("label"), QStringLiteral("从机地址"));
+    def.insert(QStringLiteral("format"), QStringLiteral("hex"));
+    def.insert(QStringLiteral("bytes"), 1);
     return def;
 }
 
@@ -167,7 +197,7 @@ QVariantMap functionParam()
     QVariantMap def;
     def.insert(QStringLiteral("type"), QStringLiteral("choice"));
     def.insert(QStringLiteral("options"), QVariantList {
-        QVariantMap { { QStringLiteral("value"), 16 }, { QStringLiteral("label"), QStringLiteral("16 写多个寄存器") } },
+        QVariantMap { { QStringLiteral("value"), 16 }, { QStringLiteral("label"), QStringLiteral("10 写多个寄存器") } },
         QVariantMap { { QStringLiteral("value"), 6 }, { QStringLiteral("label"), QStringLiteral("06 写单个寄存器") } },
     });
     def.insert(QStringLiteral("default"), 16);
@@ -232,29 +262,31 @@ public:
 
         ls::EventMethodSpec spec;
         spec.typeId = typeId;
-        spec.method = QStringLiteral("writeCommand");
+        // Modbus 标准方法「写多个寄存器」(FC16)：TCP 与 RTU 共用同一套字段。
+        spec.method = QStringLiteral("writeMultipleRegisters");
         spec.displayName = QString::fromUtf8(card->name);
         spec.slot = 1;
         // 写寄存器本身就是触发动作：不再追加槽位触发点（多发一帧线圈脉冲）。
         spec.withoutTriggerPoint = true;
 
-        // 按 Modbus TCP 帧格式留出字段位：
-        //   MBAP 头（7 字节）：事务标识 2 + 协议标识 2 + 长度 2 + 单元标识 1
-        //   PDU：功能码 1 + 起始地址 2 + 寄存器数量 2 + 寄存器长度 1 + 数据
+        // 按 Modbus 帧格式留出字段位（报文一律按十六进制填写）：
+        //   TCP：MBAP 头 7 字节（事务标识 2 + 协议标识 2 + 长度 2 + 单元标识 1）+ PDU
+        //   RTU：单元标识 1 + PDU + CRC16 2
+        spec.params.insert(QStringLiteral("transport"), transportParam());
         spec.params.insert(QStringLiteral("transactionId"),
                            readonlyParam(QStringLiteral("事务标识符"), QStringLiteral("自动递增")));
         spec.params.insert(QStringLiteral("protocolId"),
                            readonlyParam(QStringLiteral("协议标识符"), QStringLiteral("0000")));
         spec.params.insert(QStringLiteral("frameLength"),
                            readonlyParam(QStringLiteral("报文长度"), QStringLiteral("0006")));
-        // 从机地址即 MBAP 单元标识符：默认留空，按设备填写；留空用网关配置。
+        // 从机地址即单元标识符：默认留空，按设备填写；留空用网关配置。
         spec.params.insert(QStringLiteral("slave"), slaveParam());
         spec.params.insert(QStringLiteral("function"), functionParam());
         spec.params.insert(QStringLiteral("address"), addressParam(card->address));
         spec.params.insert(QStringLiteral("count"),
-                           readonlyParam(QStringLiteral("寄存器数量"), QStringLiteral("01")));
+                           readonlyHexParam(QStringLiteral("寄存器数量"), 1, 2));
         spec.params.insert(QStringLiteral("length"),
-                           readonlyParam(QStringLiteral("寄存器长度2^N"), QStringLiteral("02")));
+                           readonlyHexParam(QStringLiteral("寄存器长度2^N"), 2, 1));
         // 寄存器数据：每类卡片有自己的取值约束（开/关、音量 0~99、倍速、播放模式）。
         spec.params.insert(QStringLiteral("value"), valueDef(card->valueKind));
 
@@ -267,6 +299,7 @@ public:
         binding.addressExpr = QStringLiteral("params.address");
         binding.slaveExpr = QStringLiteral("params.slave");
         binding.functionCodeExpr = QStringLiteral("params.function");
+        binding.transportExpr = QStringLiteral("params.transport");
         binding.blockWrite = true;
         spec.bindings.append(binding);
         return { spec };
@@ -279,16 +312,17 @@ public:
         if (!card)
             return ls::EventPayload();
         ls::EventPayload payload;
-        payload.method = QStringLiteral("writeCommand");
+        payload.method = QStringLiteral("writeMultipleRegisters");
         payload.methodSlot = 1;
+        payload.params.insert(QStringLiteral("transport"), QStringLiteral("Modbus TCP"));
         payload.params.insert(QStringLiteral("transactionId"), QStringLiteral("自动递增"));
         payload.params.insert(QStringLiteral("protocolId"), QStringLiteral("0000"));
         payload.params.insert(QStringLiteral("frameLength"), QStringLiteral("0006"));
         payload.params.insert(QStringLiteral("slave"), QVariant());   // 从机地址留空，按设备填写
         payload.params.insert(QStringLiteral("function"), 16);
         payload.params.insert(QStringLiteral("address"), card->address);
-        payload.params.insert(QStringLiteral("count"), QStringLiteral("01"));
-        payload.params.insert(QStringLiteral("length"), QStringLiteral("02"));
+        payload.params.insert(QStringLiteral("count"), 1);
+        payload.params.insert(QStringLiteral("length"), 2);
         const QVariantMap valueSchema = valueDef(card->valueKind);
         payload.params.insert(QStringLiteral("value"),
                              valueSchema.value(QStringLiteral("default")));

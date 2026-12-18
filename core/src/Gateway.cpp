@@ -543,8 +543,15 @@ CommandResult ModbusGateway::submit(const CommandRequest &request)
     const quint8 functionCode = request.functionCode > 0
                                     ? static_cast<quint8>(request.functionCode)
                                     : fc;
-    m_lastFrame = buildModbusTcpFrame(m_transactionId, slave, functionCode, address,
-                                      valueOrCount, registers);
+    // 帧格式：事件可指定协议（Modbus TCP / Modbus RTU），否则用网关配置的协议。
+    const QString transport = request.transport.isEmpty() ? m_spec.protocol : request.transport;
+    if (transport.compare(QStringLiteral("Modbus RTU"), Qt::CaseInsensitive) == 0) {
+        // RTU 帧：无 MBAP 头，末尾带 CRC16。
+        m_lastFrame = buildModbusRtuFrame(slave, functionCode, address, valueOrCount, registers);
+    } else {
+        m_lastFrame = buildModbusTcpFrame(m_transactionId, slave, functionCode, address,
+                                          valueOrCount, registers);
+    }
     if (m_adapter && !m_adapter->send(m_lastFrame)) {
         result.code = GwGatewayUnavailable;
         return result;
