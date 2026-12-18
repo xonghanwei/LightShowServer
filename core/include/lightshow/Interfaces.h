@@ -57,6 +57,9 @@ public:
     virtual void setColor(const QColor &color) = 0;
     virtual bool enabled() const = 0;                 // 使能：未使能的队列不触发任何事件
     virtual void setEnabled(bool enabled) = 0;
+    /** 关联网关（项目里的网关 id）：队列的事件触发内容发给这个网关；空=用项目默认网关。 */
+    virtual QString gatewayId() const = 0;
+    virtual void setGatewayId(const QString &gatewayId) = 0;
 
     virtual int addEvent(IEvent *event) = 0;          // 返回 ErrorCode
     virtual bool removeEvent(const QString &eventId) = 0;

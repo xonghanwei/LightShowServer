@@ -24,6 +24,7 @@ private slots:
     void queueCopy();
     void eventEnabled();
     void addQueueWithoutGateway();
+    void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
     void timelineTickRebuild();
     void wallClock();
@@ -406,8 +407,43 @@ void TestViewModel::addQueueWithoutGateway()
     const QJsonArray savedQueues = savedRoot.value(QStringLiteral("queues")).toArray();
     QCOMPARE(savedQueues.size(), 1);
     const QJsonObject savedQueue = savedQueues.first().toObject();
-    QVERIFY(!savedQueue.contains(QStringLiteral("gateway")));
+    // 关联网关：未关联时为空（用项目默认网关）。
+    QCOMPARE(savedQueue.value(QStringLiteral("gateway")).toString(), QString());
     QCOMPARE(savedQueue.value(QStringLiteral("enabled")).toBool(), true);
+}
+
+void TestViewModel::queueGatewayAssociation()
+{
+    UiViewModel vm;
+    QVERIFY(vm.newProject(QStringLiteral("队列关联网关")));
+    QVariantMap gateway;
+    gateway.insert(QStringLiteral("id"), QStringLiteral("gw-1"));
+    gateway.insert(QStringLiteral("name"), QStringLiteral("网关一"));
+    gateway.insert(QStringLiteral("enabled"), true);
+    gateway.insert(QStringLiteral("protocol"), QStringLiteral("Modbus TCP"));
+    gateway.insert(QStringLiteral("uplinkType"), QStringLiteral("Modbus TCP"));
+    gateway.insert(QStringLiteral("host"), QStringLiteral("192.168.1.10"));
+    gateway.insert(QStringLiteral("port"), 502);
+    QVERIFY(vm.applyGatewayConfigs(QVariantList{gateway}));
+
+    QVERIFY(vm.addQueue(QStringLiteral("light")));
+    const QString queueId = vm.queues().first().toMap().value(QStringLiteral("id")).toString();
+    // 初始未关联：用项目默认网关。
+    QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("gatewayId")).toString(), QString());
+
+    // 关联网关：队列的事件触发内容发给这个网关。
+    QVERIFY(vm.setQueueGateway(queueId, QStringLiteral("gw-1")));
+    QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("gatewayId")).toString(),
+             QStringLiteral("gw-1"));
+
+    // 不存在的网关不接受。
+    QVERIFY(!vm.setQueueGateway(queueId, QStringLiteral("gw-none")));
+    QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("gatewayId")).toString(),
+             QStringLiteral("gw-1"));
+
+    // 取消关联：回到项目默认网关。
+    QVERIFY(vm.setQueueGateway(queueId, QString()));
+    QCOMPARE(vm.queues().first().toMap().value(QStringLiteral("gatewayId")).toString(), QString());
 }
 
 void TestViewModel::gatewayConfigRoundTrip()

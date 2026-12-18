@@ -30,6 +30,10 @@ public:
     bool enabled() const override { return m_enabled; }
     Q_INVOKABLE void setEnabled(bool enabled);
 
+    /** 关联网关（项目里的网关 id）：该队列的事件触发内容发给这个网关。 */
+    QString gatewayId() const override { return m_gatewayId; }
+    void setGatewayId(const QString &gatewayId) override;
+
     UiVisualSpec uiSpec() const override { return m_ui; }
     void setUiSpec(const UiVisualSpec &spec) override;
     UiVisualSpec uiSnapshot() const override;
@@ -67,6 +71,8 @@ private slots:
 private:
     void evaluateTick(qint64 nowMs, qint64 prevMs);
     void sortEvents();
+    /** 重建发送消息队列：事件触发消息按触发时间升序排列，到点依次出队发送。 */
+    void rebuildSendQueue();
 
     QString m_id;
     QString m_name;
@@ -79,6 +85,9 @@ private:
     qint64 m_showStartMs = -1;          // 项目表演开始时刻，<0 表示未设置
     qint64 m_showEndMs = -1;            // 项目表演结束时刻，<0 表示未设置
     std::vector<std::unique_ptr<IEvent>> m_events;
+    /** 发送消息队列：按触发时间升序的事件 id，触发时从这里依次出队发送。 */
+    std::vector<QString> m_sendQueue;
+    QString m_gatewayId;            // 关联网关（项目里的网关 id），空=用项目默认网关
     QSet<QString> m_fired;
     UiVisualSpec m_ui;
 };

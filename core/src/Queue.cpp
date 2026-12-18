@@ -71,6 +71,14 @@ void QueueBase::setUiSpec(const UiVisualSpec &spec)
     emit uiChanged();
 }
 
+void QueueBase::setGatewayId(const QString &gatewayId)
+{
+    if (m_gatewayId == gatewayId)
+        return;
+    m_gatewayId = gatewayId;
+    emit propertyChanged();
+}
+
 void QueueBase::setEnabled(bool enabled)
 {
     if (m_enabled == enabled)
@@ -94,6 +102,7 @@ int QueueBase::addEvent(IEvent *event)
             Qt::UniqueConnection);
     m_events.push_back(std::unique_ptr<IEvent>(event));
     sortEvents();
+    rebuildSendQueue();
     emit eventAdded(id);
     return Ok;
 }
@@ -104,6 +113,7 @@ bool QueueBase::removeEvent(const QString &eventId)
         if ((*it)->id() == eventId) {
             m_events.erase(it);
             m_fired.remove(eventId);
+            rebuildSendQueue();
             emit eventRemoved(eventId);
             return true;
         }
@@ -144,11 +154,23 @@ void QueueBase::sortEvents()
                      });
 }
 
+void QueueBase::rebuildSendQueue()
+{
+    // 发送消息队列：与事件列表同序（触发时间升序），触发时从这里依次出队。
+    m_sendQueue.clear();
+    m_sendQueue.reserve(m_events.size());
+    for (const auto &event : m_events) {
+        if (event)
+            m_sendQueue.push_back(event->id());
+    }
+}
+
 void QueueBase::onEventTimeChanged(const QString &eventId, qint64 newTimeMs)
 {
     Q_UNUSED(eventId)
     Q_UNUSED(newTimeMs)
     sortEvents();
+    rebuildSendQueue();
     emit eventsReordered(); // 通知 UI/Web 快照顺序已变化
 }
 
@@ -185,7 +207,9 @@ void QueueBase::evaluateTick(qint64 nowMs, qint64 prevMs)
     const bool wrapped = nowMs < prevMs;
     if (wrapped && m_loopMode)
         m_fired.clear(); // 新的一轮：先清空再匹配，保证 [0, now] 的事件能触发
-    for (const auto &event : m_events) {
+    // 发送消息队列：按触发时间升序，比较时间，到点的出队发送。
+    for (const QString &eventId : m_sendQueue) {
+        IEvent *event = findEvent(eventId);
         if (!event || !event->enabled() || !event->triggerable())
             continue; // 未使能或不可触发的事件都不触发
         const qint64 t = event->triggerTimeMs();
@@ -216,6 +240,7 @@ QJsonObject QueueBase::toJson() const
     obj.insert(QStringLiteral("color"), colorToString(m_color));
     obj.insert(QStringLiteral("loop"), m_loopMode);
     obj.insert(QStringLiteral("enabled"), m_enabled);
+    obj.insert(QStringLiteral("gateway"), m_gatewayId);
     QJsonArray events;
     for (const auto &event : m_events)
         events.append(event->toJson());
@@ -232,6 +257,8 @@ bool QueueBase::fromJson(const QJsonObject &obj)
     m_name = obj.value(QStringLiteral("name")).toString();
     m_color = colorFromString(obj.value(QStringLiteral("color")).toString(), m_color);
     m_loopMode = obj.value(QStringLiteral("loop")).toBool(true);
+    // 关联网关：老项目没有这个字段，保持为空（用项目默认网关）。
+    m_gatewayId = obj.value(QStringLiteral("gateway")).toString();
     // 兼容旧版字段：老配置写的是 "active"，新配置写 "enabled"。
     if (obj.contains(QStringLiteral("enabled")))
         m_enabled = obj.value(QStringLiteral("enabled")).toBool(true);

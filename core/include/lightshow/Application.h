@@ -297,7 +297,8 @@ private:
      */
     void connectProjectSignals(Project *project);
     /** 网关归属项目：解析本次下发使用的网关（项目内第一个启用的网关）。 */
-    IGateway *resolveGateway() const;
+    /** 解析要发送的网关：队列关联了网关就用它，否则用项目默认网关。 */
+    IGateway *resolveGateway(const IQueue *queue = nullptr) const;
     /** 按网关配置创建运行时网关（含点表插件与协议适配器）。 */
     std::unique_ptr<ModbusGateway> createRuntimeGateway(
         const GatewaySpec &spec, const QHash<QString, ControlPointTable> *methodTables,

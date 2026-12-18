@@ -1315,7 +1315,8 @@ void ShowApplication::dispatchEvent(const QString &queueId, const QString &event
 
     // 队列与网关已脱钩：网关统一由项目对象持有，此处按项目解析。
     IQueue *queue = findQueueObject(queueId);
-    IGateway *gateway = resolveGateway();
+    // 队列关联了网关就用该网关发送；没关联则用项目默认网关。
+    IGateway *gateway = resolveGateway(queue);
     if (!gateway) {
         emit logMessage(3, QStringLiteral("事件 %1 找不到可用网关").arg(eventId));
         return;
@@ -1339,13 +1340,16 @@ void ShowApplication::dispatchEvent(const QString &queueId, const QString &event
                            .arg(eventId, QString::fromUtf8(errorText(execution.code))));
 }
 
-IGateway *ShowApplication::resolveGateway() const
+IGateway *ShowApplication::resolveGateway(const IQueue *queue) const
 {
     if (m_gateways.isEmpty())
         return nullptr;
-    // 网关归属项目：优先取项目内第一个启用的网关，否则退化为项目第一个网关。
+    // 网关归属项目：队列关联了网关就用它；否则取项目内第一个启用的网关，
+    // 再退化为项目第一个网关。
     QString preferredId;
-    if (m_project) {
+    if (queue && !queue->gatewayId().isEmpty())
+        preferredId = queue->gatewayId();
+    if (preferredId.isEmpty() && m_project) {
         for (const GatewaySpec &spec : m_project->gateways) {
             if (spec.enabled) {
                 preferredId = spec.id;

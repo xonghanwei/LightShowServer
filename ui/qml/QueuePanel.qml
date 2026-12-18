@@ -28,6 +28,22 @@ Rectangle {
     property bool hourStepArmed: false      // Shift+Tab 后进入 1 小时步进待命状态
 
     // 选中队列时清除事件选择，保证同一时刻只有一张事件卡片高亮。
+    // 网关选项：默认网关 + 项目里已配置的网关。
+    function gatewayOptions() {
+        const result = [{ "id": "", "name": qsTr("默认网关"), "enabled": true }]
+        const info = root.controller ? root.controller.projectInfo : null
+        const list = info && info.gateways ? info.gateways : []
+        for (let i = 0; i < list.length; ++i) {
+            const gw = list[i]
+            result.push({
+                "id": gw.id,
+                "name": (gw.enabled === false ? qsTr("（未启用）") : "") + gw.name,
+                "enabled": gw.enabled !== false
+            })
+        }
+        return result
+    }
+
     function selectQueue(queueId) {
         root.selectedQueueId = queueId
         root.selectedEventId = ""
@@ -658,6 +674,88 @@ Rectangle {
                                                             onClicked: function () {
                                                                 if (root.controller)
                                                                     root.controller.copyQueue(queueId)
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // 网关图标：把本队列的事件触发内容发给选定的网关。
+                                                    Item {
+                                                        id: gatewayButton
+                                                        objectName: "queueGatewayButton-" + queueId
+                                                        width: 20
+                                                        height: 20
+                                                        enabled: root.controller && !root.controller.running
+                                                        opacity: enabled ? 1.0 : 0.4
+                                                        // 已关联网关时图标高亮：一眼看出这条轨道走哪个网关。
+                                                        readonly property bool linked:
+                                                            queueData.gatewayId !== undefined && queueData.gatewayId !== ""
+
+                                                        Canvas {
+                                                            id: gatewayIcon
+                                                            anchors.centerIn: parent
+                                                            width: 13
+                                                            height: 13
+                                                            onPaint: {
+                                                                const ctx = getContext("2d")
+                                                                ctx.reset()
+                                                                ctx.strokeStyle = gatewayButton.linked ? "#1565C0" : "#9E9E9E"
+                                                                ctx.lineWidth = 1.3
+                                                                // 网关：方框 + 中间的上下箭头
+                                                                ctx.strokeRect(0.7, 0.7, width - 1.4, height - 1.4)
+                                                                ctx.beginPath()
+                                                                ctx.moveTo(width / 2, height - 2.6)
+                                                                ctx.lineTo(width / 2, 2.6)
+                                                                ctx.moveTo(width / 2 - 2.3, 4.8)
+                                                                ctx.lineTo(width / 2, 2.3)
+                                                                ctx.lineTo(width / 2 + 2.3, 4.8)
+                                                                ctx.stroke()
+                                                            }
+                                                        }
+
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: gatewayPopup.open()
+                                                        }
+
+                                                        // 网关选择
+                                                        Popup {
+                                                            id: gatewayPopup
+                                                            objectName: "queueGatewayPopup-" + queueId
+                                                            y: parent.height + 2
+                                                            width: 220
+                                                            padding: 4
+                                                            contentItem: Column {
+                                                                spacing: 2
+                                                                Repeater {
+                                                                    model: root.gatewayOptions()
+                                                                    delegate: Rectangle {
+                                                                        width: 212
+                                                                        height: 26
+                                                                        radius: 3
+                                                                        color: (modelData.id === (queueData.gatewayId === undefined ? "" : queueData.gatewayId))
+                                                                               ? "#E3F2FD" : "transparent"
+                                                                        Text {
+                                                                            anchors.left: parent.left
+                                                                            anchors.leftMargin: 6
+                                                                            anchors.verticalCenter: parent.verticalCenter
+                                                                            text: modelData.name
+                                                                            color: "#222222"
+                                                                            font.pixelSize: 11
+                                                                            elide: Text.ElideRight
+                                                                            width: parent.width - 12
+                                                                        }
+                                                                        MouseArea {
+                                                                            anchors.fill: parent
+                                                                            cursorShape: Qt.PointingHandCursor
+                                                                            onClicked: {
+                                                                                if (root.controller)
+                                                                                    root.controller.setQueueGateway(queueId, modelData.id)
+                                                                                gatewayPopup.close()
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }

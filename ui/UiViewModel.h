@@ -144,6 +144,8 @@ public:
     Q_INVOKABLE bool setQueueName(const QString &queueId, const QString &name);
     /** 队列颜色。 */
     Q_INVOKABLE bool setQueueColor(const QString &queueId, const QString &color);
+    /** 关联网关：队列的事件触发内容发给该项目里的网关；传空=用项目默认网关。 */
+    Q_INVOKABLE bool setQueueGateway(const QString &queueId, const QString &gatewayId);
     /** 队列内的事件列表（供队列属性窗口展示）。 */
     Q_INVOKABLE QVariantList queueEvents(const QString &queueId) const;
     /** 复制队列（含事件），副本追加到末尾，名称加“副本”。 */

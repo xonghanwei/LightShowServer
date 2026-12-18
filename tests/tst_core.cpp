@@ -381,7 +381,12 @@ void TestCore::queueEnabledState()
     disabledQueue.setEnabled(false);
     const QJsonObject json = disabledQueue.toJson();
     QCOMPARE(json.value(QStringLiteral("enabled")).toBool(), false);
-    QVERIFY(!json.contains(QStringLiteral("gateway")));
+    // 关联网关：未关联时为空字符串，关联后随项目文件持久化。
+    QCOMPARE(json.value(QStringLiteral("gateway")).toString(), QString());
+    disabledQueue.setGatewayId(QStringLiteral("gw-1"));
+    QCOMPARE(disabledQueue.toJson().value(QStringLiteral("gateway")).toString(),
+             QStringLiteral("gw-1"));
+    disabledQueue.setGatewayId(QString());
     ls::LightQueue restored;
     restored.setId(QStringLiteral("q-restored"));
     QVERIFY(restored.fromJson(json));

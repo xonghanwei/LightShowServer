@@ -472,6 +472,8 @@ void UiViewModel::refreshQueues()
         queueMap.insert(QStringLiteral("typeId"), queue->typeId());
         queueMap.insert(QStringLiteral("color"), queue->color().name());
         queueMap.insert(QStringLiteral("enabled"), queue->enabled());
+        // 关联网关（项目里的网关 id）：该队列的事件触发内容发给这个网关。
+        queueMap.insert(QStringLiteral("gatewayId"), queue->gatewayId());
         queueMap.insert(QStringLiteral("widthPx"), ui.sizePx.width());
         queueMap.insert(QStringLiteral("heightPx"), ui.sizePx.height());
         queueMap.insert(QStringLiteral("background"), ui.background.name());
@@ -998,6 +1000,38 @@ bool UiViewModel::setQueueColor(const QString &queueId, const QString &color)
     if (!queue)
         return false;
     queue->setColor(ls::colorFromString(color, queue->color()));
+    refreshQueues();
+    return true;
+}
+
+bool UiViewModel::setQueueGateway(const QString &queueId, const QString &gatewayId)
+{
+    if (running()) {
+        setError(QStringLiteral("演出运行中不能修改队列网关"));
+        return false;
+    }
+    ls::IQueue *queue = m_app.findQueueObject(queueId);
+    if (!queue)
+        return false;
+    // 关联的网关必须是项目里已有的网关；传空表示用项目默认网关。
+    if (!gatewayId.isEmpty()) {
+        if (!m_app.project()) {
+            setError(QStringLiteral("项目未加载，不能关联网关"));
+            return false;
+        }
+        bool found = false;
+        for (const ls::GatewaySpec &spec : m_app.project()->gateways) {
+            if (spec.id == gatewayId) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            setError(QStringLiteral("网关不存在: ") + gatewayId);
+            return false;
+        }
+    }
+    queue->setGatewayId(gatewayId);
     refreshQueues();
     return true;
 }

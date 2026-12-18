@@ -919,6 +919,9 @@ void TestUi::queuePanelRedesign()
         card->findChild<QObject *>(QStringLiteral("queueCopyButton-") + firstId));
     QVERIFY2(copyIcon != nullptr, "缺少队列复制图标按钮");
 
+    // 队列卡片上有网关图标：把本队列的事件触发内容发给选定的网关。
+    QVERIFY(card->findChild<QObject *>(QStringLiteral("queueGatewayButton-") + firstId) != nullptr);
+
     // 左侧分上下两层：上层队列名称，下层工具图标（后续可加使能等图标）。
     const double nameY = nameLabel->mapToScene(QPointF(0, 0)).y();
     const double gearY = gearButton->mapToScene(QPointF(0, 0)).y();
