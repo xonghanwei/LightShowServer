@@ -1406,8 +1406,8 @@ bool UiViewModel::addEvent(const QString &queueId, const QString &typeId, double
     event->setId(id);
     event->setName(ui.name);
     event->setTriggerTimeMs(qMax<qint64>(qint64(0), static_cast<qint64>(timeMs)));
-    // 插件预置的默认触发内容（方法 + 协议参数，如 Modbus 起始地址与寄存器数据）。
-    event->setPayload(descriptor.defaultPayload);
+    // 触发内容用事件对象里已有的默认值（createEvent 已按类型与协议预置好），
+    // 这里不再用类型默认 payload 覆盖，否则会把方法与参数清空。
 
     ls::IQueue *queue = m_app.findQueueObject(queueId);
     if (queue->addEvent(event.get()) != ls::Ok) {

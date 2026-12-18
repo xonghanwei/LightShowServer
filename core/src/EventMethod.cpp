@@ -115,7 +115,8 @@ QVariantMap paramDef(const QString &type, bool required,
 
 QVariantMap pString(bool required = true)
 {
-    return paramDef(QStringLiteral("string"), required);
+    // 字符串参数默认空串：属性页给出一个可填的空位，不留未定义。
+    return paramDef(QStringLiteral("string"), required, QVariant(), QVariant(), QString());
 }
 
 QVariantMap pBool(bool required = true, bool defaultValue = false)
@@ -125,7 +126,11 @@ QVariantMap pBool(bool required = true, bool defaultValue = false)
 
 QVariantMap pInt(int min, int max, bool required = true, const QVariant &defaultValue = QVariant())
 {
-    return paramDef(QStringLiteral("int"), required, min, max, defaultValue);
+    QVariantMap def = paramDef(QStringLiteral("int"), required, min, max, defaultValue);
+    // 没有显式默认值时取最小值：属性页每个参数都有初始值。
+    if (!defaultValue.isValid() && def.contains(QStringLiteral("min")))
+        def.insert(QStringLiteral("default"), def.value(QStringLiteral("min")));
+    return def;
 }
 
 /** 带中文显示名的数值参数（属性页按它显示标签）。 */

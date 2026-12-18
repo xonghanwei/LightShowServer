@@ -1,5 +1,7 @@
 #include "lightshow/Registry.h"
 
+#include "lightshow/EventMethod.h"
+
 #include "lightshow/Event.h"
 #include "lightshow/Queue.h"
 
@@ -59,7 +61,56 @@ std::unique_ptr<IEvent> ShowTypeRegistry::createEvent(const QString &typeId) con
     auto it = m_types.constFind(typeId);
     if (it == m_types.constEnd() || !it.value().eventFactory)
         return nullptr;
-    return it.value().eventFactory();
+    auto event = it.value().eventFactory();
+    if (!event)
+        return nullptr;
+
+    // 事件对象里的默认值：方法、槽位、参数、目标点位都不留空，
+    // 属性页打开即可用；插件预置的默认 payload 优先，缺的按方法定义补。
+    const ShowTypeDescriptor &descriptor = it.value();
+    EventPayload payload = event->payload();
+    if (payload.method.isEmpty())
+        payload.method = descriptor.defaultPayload.method;
+    if (payload.methodSlot == 0 && !payload.method.isEmpty()) {
+        payload.methodSlot = EventMethodRegistry::instance().slotOf(typeId, payload.method);
+    }
+    if (payload.method.isEmpty()) {
+        // 没有预置方法：取方法表里第一个实际方法（不含预留槽）。
+        const EventMethodRegistry &registry = EventMethodRegistry::instance();
+        for (const QString &method : registry.methods(typeId)) {
+            const int slot = registry.slotOf(typeId, method);
+            if (registry.isReservedSlot(typeId, slot))
+                continue;
+            payload.method = method;
+            payload.methodSlot = slot;
+            break;
+        }
+    }
+    // 插件预置的参数优先（按卡片定制），缺的再按方法定义的默认值补。
+    for (auto param = descriptor.defaultPayload.params.constBegin();
+         param != descriptor.defaultPayload.params.constEnd(); ++param) {
+        if (!payload.params.contains(param.key()))
+            payload.params.insert(param.key(), param.value());
+    }
+    if (!payload.method.isEmpty()) {
+        const EventMethodSpec spec = EventMethodRegistry::instance().find(typeId, payload.method);
+        for (auto param = spec.params.cbegin(); param != spec.params.cend(); ++param) {
+            if (payload.params.contains(param.key()))
+                continue;
+            const QVariantMap def = param.value().toMap();
+            if (def.contains(QStringLiteral("default")))
+                payload.params.insert(param.key(), def.value(QStringLiteral("default")));
+        }
+        // 目标点位：取方法绑定的第一个点位。
+        if (payload.targetPoint.isEmpty() && !spec.bindings.isEmpty())
+            payload.targetPoint = spec.bindings.first().pointName;
+    }
+    if (payload.targetPoint.isEmpty())
+        payload.targetPoint = descriptor.defaultPayload.targetPoint;
+    if (!payload.value.isValid())
+        payload.value = descriptor.defaultPayload.value;
+    event->setPayload(payload);
+    return event;
 }
 
 QStringList ShowTypeRegistry::typeIds() const

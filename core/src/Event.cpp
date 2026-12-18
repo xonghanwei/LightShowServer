@@ -10,6 +10,11 @@ EventBase::EventBase(QString typeId, QObject *parent)
     , m_color(defaultColorFor(showTypeIdFromString(m_typeId)))
     , m_ui(defaultEventUi(m_typeId))
 {
+    // 事件对象自带默认值：名称取类型显示名，动作与数值给通用默认，
+    // 属性页打开时不会是一片空白。
+    m_name = ShowTypeRegistry::instance().displayName(m_typeId);
+    m_payload.action = PointAction::Write;
+    m_payload.value = 0;
     m_payload.attributes = m_attributes;
 }
 

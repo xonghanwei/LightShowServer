@@ -26,6 +26,7 @@ private slots:
     void eventEnabled();
     void addQueueWithoutGateway();
     void startupLogFormat();
+    void eventDefaultValues();
     void queueGatewayAssociation();
     void gatewayConfigRoundTrip();
     void timelineTickRebuild();
@@ -435,6 +436,35 @@ void TestViewModel::startupLogFormat()
     QVERIFY(entry.contains(QStringLiteral("text")));
     QCOMPARE(entry.value(QStringLiteral("level")).toString(), QStringLiteral("信息"));
     QCOMPARE(entry.value(QStringLiteral("text")).toString(), QStringLiteral("程序已启动"));
+}
+
+void TestViewModel::eventDefaultValues()
+{
+    UiViewModel vm;
+    QVERIFY(vm.newProject(QStringLiteral("事件默认值")));
+    // 内置类型（light）：方法、参数与目标点位都该有默认值。
+    QVERIFY(vm.addQueue(QStringLiteral("light")));
+    const QString queueId = vm.queues().first().toMap().value(QStringLiteral("id")).toString();
+    QVERIFY(vm.addEvent(queueId, QStringLiteral("light"), 0));
+    const QString eventId = vm.queues().first().toMap()
+                                .value(QStringLiteral("events")).toList().first().toMap()
+                                .value(QStringLiteral("id")).toString();
+    QVERIFY(!eventId.isEmpty());
+
+    const QVariantList fields = vm.eventFields(queueId, eventId);
+    QVERIFY(!fields.isEmpty());
+    for (const QVariant &entry : fields) {
+        const QVariantMap item = entry.toMap();
+        const QString key = item.value(QStringLiteral("key")).toString();
+        // 从机地址按约定留空（按设备填写），其余字段都要有默认值。
+        if (key == QStringLiteral("params.slave"))
+            continue;
+        const QVariant value = vm.eventProperty(queueId, eventId, key);
+        QVERIFY2(!value.toString().isEmpty(),
+                 qPrintable(QStringLiteral("事件字段没有默认值: %1").arg(key)));
+    }
+    // 方法名与槽位也落在事件对象里。
+    QVERIFY(!vm.eventProperty(queueId, eventId, QStringLiteral("protocol")).toString().isEmpty());
 }
 
 void TestViewModel::queueGatewayAssociation()
