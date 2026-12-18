@@ -211,7 +211,13 @@ ApplicationWindow {
             }
 
             ProjectCard {
+                id: projectCard
+                objectName: "projectCard"
                 Layout.fillWidth: true
+                // 与主从机热备卡片同高：两张卡在界面上对齐。
+                // 热备卡片窄窗口会折成两行变高，这里跟着走。
+                Layout.preferredHeight: redundancyCard.height
+                Layout.minimumHeight: redundancyCard.height
                 controller: vm
                 gatewayConfigDialog: gatewayDialog
                 propertiesWindow: projectProps
