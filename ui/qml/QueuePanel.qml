@@ -38,6 +38,9 @@ Rectangle {
         root.selectedQueueId = queueId
         root.selectedEventQueueId = queueId
         root.selectedEventId = eventId
+        // 换了事件：解除小时步进待命，避免误把 A/S 当成小时移动。
+        root.hourStepArmed = false
+        hourStepTimer.stop()
         root.forceActiveFocus()
     }
 
@@ -216,10 +219,11 @@ Rectangle {
     // 事件卡片选中后由本面板接收方向键/组合键。
     focus: true
 
-    // Shift+Tab 进入 1 小时步进待命状态，2 秒内按 A/S 生效。
+    // Shift+Tab 进入 1 小时步进待命状态，5 秒内按 A/S 生效。
+    // 窗口给得长一些：用户想一下再按也不会失效（秒/分钟是单键，没有这个问题）。
     Timer {
         id: hourStepTimer
-        interval: 2000
+        interval: 5000
         onTriggered: root.hourStepArmed = false
     }
 
@@ -420,6 +424,15 @@ Rectangle {
                             && items[index].typeId !== "")
                             root.controller.addQueue(items[index].typeId)
                     }
+                }
+                // 小时步进待命提示：Shift+Tab 之后这里会亮一下，提醒可以按 A/S 移动一小时。
+                Text {
+                    objectName: "hourStepHintText"
+                    visible: root.hourStepArmed
+                    text: qsTr("小时步进待命：按 A/S 移动 1 小时")
+                    color: "#1565C0"
+                    font.pixelSize: 10
+                    Layout.rightMargin: 8
                 }
                 Button {
                     objectName: "deleteQueueButton"

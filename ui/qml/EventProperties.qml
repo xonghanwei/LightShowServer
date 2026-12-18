@@ -33,6 +33,16 @@ Window {
         root.controller && root.controller.projectInfo
         ? root.controller.projectInfo.constrainEventsToShowWindow === "true" : false
 
+    // 触发时间单独一行渲染，通用字段里去掉它（避免出现两个输入框）。
+    function otherFields(fieldList) {
+        const result = []
+        for (let i = 0; i < fieldList.length; ++i) {
+            if (fieldList[i].key !== "timeMs")
+                result.push(fieldList[i])
+        }
+        return result
+    }
+
     // 触发时间用时间轴上的时刻显示（与事件卡片一致）：内部存的是相对演出起点的毫秒码。
     function absoluteTimeText(relativeMs) {
         if (!root.controller)
@@ -57,8 +67,30 @@ Window {
     }
 
     // 字段清单与取值都来自共享的字段组件，这里只做只读别名。
+    // allFields 是完整清单（含触发时间），fields 是交给通用字段组件渲染的那部分。
+    property var allFields: []
     property var fields: propertyFields.fields
     property var fieldValues: propertyFields.values
+
+    // 触发时间：输入的是时间轴时刻，右边同步显示换算出的毫秒码。
+    property string timeText: ""
+    property bool timeTextValid: true
+    property double timeMsValue: 0
+
+    // 输入的时刻合法性校验：格式不对就不换算，确定时也保持原时间不改
+    // （否则事件时间被写成 0 或垃圾值，事件不会按预期触发）。
+    function updateTimeText(text) {
+        root.timeText = text
+        const absolute = root.controller ? root.controller.parseTimeText(text) : -1
+        if (absolute < 0) {
+            root.timeTextValid = false
+            root.timeMsValue = 0
+            return
+        }
+        root.timeTextValid = true
+        const start = root.showStartMs >= 0 ? root.showStartMs : 0
+        root.timeMsValue = Math.max(0, absolute - start)
+    }
 
     title: qsTr("事件属性")
     width: 440
@@ -116,9 +148,12 @@ Window {
             ? root.controller.eventProperty(qid, eid, "enabled") === true : true
         root.triggerableValue = root.controller
             ? root.controller.eventProperty(qid, eid, "triggerable") === true : true
+        root.allFields = fieldList
         // 先给取值再给字段：字段重建时输入框才能拿到初值。
         propertyFields.setValues(values)
-        propertyFields.setFields(fieldList)
+        propertyFields.setFields(root.otherFields(fieldList))
+        // 触发时间走专用行：输入时刻，右边显示毫秒码。
+        root.updateTimeText(String(values["timeMs"]))
         root.showWindow()
     }
 
@@ -129,10 +164,15 @@ Window {
         const values = Object.assign({}, root.fieldValues)
         values["enabled"] = root.enabledValue
         values["triggerable"] = root.triggerableValue
-        // 触发时间：时间轴时刻 → 相对演出起点的毫秒码（解析不了就保持原值）。
-        const relative = root.relativeMsFromTimeText(String(values["timeMs"]))
-        if (relative >= 0)
-            values["timeMs"] = relative
+        // 触发时间：时间轴时刻 → 相对演出起点的毫秒码。
+        // 先把 timeMs 从待写值里去掉：输入框里是时刻文本，直接写回会被当成 0，
+        // 事件时间被清零、事件不再触发。格式不合法时干脆不写，保持原时间不动。
+        delete values["timeMs"]
+        if (root.timeTextValid) {
+            const relative = root.relativeMsFromTimeText(root.timeText)
+            if (relative >= 0)
+                values["timeMs"] = relative
+        }
         root.controller.setEventProperties(root.queueId, root.eventId, values)
         root.close()
     }
@@ -205,6 +245,44 @@ Window {
                 onToggled: root.triggerableValue = checked
             }
             Item { Layout.fillWidth: true }
+        }
+
+        // 触发时间：单独一行。左边输入时间轴时刻，右边同步显示换算出的毫秒码；
+        // 时刻格式不合法时右边给出提示，确定时保持原时间不变。
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                text: qsTr("触发时间")
+                Layout.preferredWidth: 84
+                Layout.minimumWidth: 84
+                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                color: "#555555"
+                font.pixelSize: 12
+                elide: Text.ElideRight
+            }
+            TextField {
+                id: timeField
+                objectName: "eventField-timeMs"
+                Layout.fillWidth: true
+                enabled: root.editable
+                font.pixelSize: 12
+                implicitHeight: 22
+                placeholderText: "HH:mm:ss"
+                text: root.timeText
+                onTextChanged: root.updateTimeText(text)
+            }
+            Text {
+                objectName: "eventTimeMsText"
+                Layout.minimumWidth: 132
+                Layout.alignment: Qt.AlignVCenter
+                color: root.timeTextValid ? "#8C8C8C" : "#C62828"
+                font.pixelSize: 11
+                text: root.timeTextValid
+                    ? qsTr("转换毫秒: %1").arg(root.timeMsValue)
+                    : qsTr("时刻格式不对")
+                elide: Text.ElideRight
+            }
         }
 
         Rectangle {

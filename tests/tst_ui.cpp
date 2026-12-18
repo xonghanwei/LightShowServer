@@ -244,7 +244,7 @@ void TestUi::queueAndEventInteractions()
     QVERIFY(propertiesDialog->property("visible").toBool());
 
     // 字段按事件类型的 schema 生成：只有事件自身的属性，不含 UI 接口属性。
-    const QVariantList fieldList = propertiesDialog->property("fields").toList();
+    const QVariantList fieldList = propertiesDialog->property("allFields").toList();
     QVERIFY(!fieldList.isEmpty());
     QStringList fieldKeys;
     for (const QVariant &entry : fieldList) {
@@ -286,18 +286,15 @@ void TestUi::queueAndEventInteractions()
     QVERIFY(nameField->setProperty("text", QStringLiteral("UI 改名")));
 
     // 触发时间用时间轴上的时刻显示（与事件卡片一致），不是原始毫秒码。
-    QObject *timeField = nullptr;
-    for (int i = 0; i < fieldsRepeater->property("count").toInt(); ++i) {
-        QQuickItem *row = nullptr;
-        QMetaObject::invokeMethod(fieldsRepeater, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
-                                  Q_ARG(int, i));
-        if (!row)
-            continue;
-        timeField = row->findChild<QObject *>(QStringLiteral("eventField-timeMs"));
-        if (timeField)
-            break;
-    }
+    // 触发时间是专用的一行：直接在窗口里找它的输入框。
+    QObject *timeField = propertiesDialog->findChild<QObject *>(
+        QStringLiteral("eventField-timeMs"));
     QVERIFY(timeField != nullptr);
+    // 右边同步显示换算出的毫秒码。
+    QObject *msText = propertiesDialog->findChild<QObject *>(
+        QStringLiteral("eventTimeMsText"));
+    QVERIFY(msText != nullptr);
+    QVERIFY(msText->property("text").toString().contains(QStringLiteral("转换毫秒")));
     const qint64 relativeMs = m_viewModel->eventProperty(queueId, eventId,
                                                           QStringLiteral("timeMs")).toLongLong();
     QString expectedTime = m_viewModel->formatTime(relativeMs + m_viewModel->showStartMs());
@@ -307,10 +304,31 @@ void TestUi::queueAndEventInteractions()
     // 按时间轴时刻改触发时间：确定后换算回相对演出起点的毫秒码。
     const QString newTime = QStringLiteral("20:00:00");
     QVERIFY(timeField->setProperty("text", newTime));
+    QTest::qWait(80);
+    QVERIFY(msText->property("text").toString().contains(QStringLiteral("转换毫秒")));
     QVERIFY(QMetaObject::invokeMethod(propertiesDialog, "accept", Qt::DirectConnection));
     QTest::qWait(100);
     const qint64 expectedRelative = qMax<qint64>(0,
         m_viewModel->parseTimeText(newTime) - m_viewModel->showStartMs());
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
+             expectedRelative);
+
+    // 时刻格式不合法：右侧给出提示，确定时保持原时间不变（不写垃圾值进去）。
+    QVERIFY(QMetaObject::invokeMethod(propertiesDialog, "showFor", Qt::DirectConnection,
+                                      Q_ARG(QVariant, queueId),
+                                      Q_ARG(QVariant, eventId),
+                                      Q_ARG(QVariant, m_viewModel->eventProperty(
+                                                queueId, eventId, QStringLiteral("typeId")).toString())));
+    QTest::qWait(150);
+    QObject *timeField2 = propertiesDialog->findChild<QObject *>(
+        QStringLiteral("eventField-timeMs"));
+    QVERIFY(timeField2 != nullptr);
+    QVERIFY(timeField2->setProperty("text", QStringLiteral("乱填的时刻")));
+    QTest::qWait(80);
+    QVERIFY2(msText->property("text").toString().contains(QStringLiteral("格式不对")),
+             "时刻格式非法时右侧应给出提示");
+    QVERIFY(QMetaObject::invokeMethod(propertiesDialog, "accept", Qt::DirectConnection));
+    QTest::qWait(100);
     QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("timeMs")).toLongLong(),
              expectedRelative);
     const QVariantList edited = m_viewModel->queues().first().toMap()
@@ -3084,10 +3102,10 @@ void TestUi::queueTrackUsesAbsoluteTime()
 void TestUi::queueSliderDragToEndSyncsTimeline()
 {
     QVERIFY(m_viewModel->newProject(QStringLiteral("滑块到头")));
-    QVariantMap props;
-    props.insert(QStringLiteral("showStartTime"), QStringLiteral("19:30:00"));
-    props.insert(QStringLiteral("showEndTime"), QStringLiteral("22:15:00"));
-    m_viewModel->setProjectProperties(props);
+    QVariantMap showProps;
+    showProps.insert(QStringLiteral("showStartTime"), QStringLiteral("19:30:00"));
+    showProps.insert(QStringLiteral("showEndTime"), QStringLiteral("22:15:00"));
+    m_viewModel->setProjectProperties(showProps);
     QVERIFY(m_viewModel->setZoom(2.0));
     QTest::qWait(400);
 
