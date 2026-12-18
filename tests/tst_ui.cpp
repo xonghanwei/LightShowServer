@@ -58,6 +58,7 @@ private slots:
     void redundancyCardDoesNotOverwriteConfigOnStartup();
     void redundancyCardShowsRoleAndThreshold();
     void queueTrackUsesAbsoluteTime();
+    void queueSliderDragToEndSyncsTimeline();
 
 private:
     QObject *findObject(const QString &objectName) const;
@@ -2963,6 +2964,45 @@ void TestUi::queueTrackUsesAbsoluteTime()
     QVERIFY2(qAbs(trackX - offset) < 2.0,
              qPrintable(QStringLiteral("队列滑块与时间轴视口未对齐: %1 / %2")
                             .arg(trackX).arg(offset)));
+}
+
+/**
+ * 把队列底部滑块拖到最右：时间轴的视口与「位置」滑块必须同时到最右。
+ * 两个滑块共用时间轴的可滚动范围，才不会出现一个到头了另一个还差一截。
+ */
+void TestUi::queueSliderDragToEndSyncsTimeline()
+{
+    QVERIFY(m_viewModel->newProject(QStringLiteral("滑块到头")));
+    QVariantMap props;
+    props.insert(QStringLiteral("showStartTime"), QStringLiteral("19:30:00"));
+    props.insert(QStringLiteral("showEndTime"), QStringLiteral("22:15:00"));
+    m_viewModel->setProjectProperties(props);
+    QVERIFY(m_viewModel->setZoom(2.0));
+    QTest::qWait(400);
+
+    QObject *bar = findObject(QStringLiteral("queueHorizontalScrollBar"));
+    QObject *timeline = findObject(QStringLiteral("timelineCard"));
+    QObject *slider = findObject(QStringLiteral("timelinePositionSlider"));
+    QVERIFY(bar != nullptr);
+    QVERIFY(timeline != nullptr);
+    QVERIFY(slider != nullptr);
+    auto *barItem = qobject_cast<QQuickItem *>(bar);
+    QVERIFY(barItem != nullptr);
+
+    // 把队列底部滑块拖到最右（与用户拖手柄到最右是同一条代码路径）。
+    QVERIFY(bar->setProperty("position", 1.0));
+    QTest::qWait(400);
+
+    // 队列滑块到头：时间轴的视口与位置滑块也必须到头。
+    QVERIFY2(bar->property("position").toDouble() > 0.98,
+             qPrintable(QStringLiteral("队列滑块没有到最右: %1")
+                            .arg(bar->property("position").toDouble())));
+    QVERIFY2(timeline->property("viewportRatio").toDouble() > 0.98,
+             qPrintable(QStringLiteral("时间轴视口没有到最右: %1")
+                            .arg(timeline->property("viewportRatio").toDouble())));
+    QVERIFY2(slider->property("visualPosition").toDouble() > 0.98,
+             qPrintable(QStringLiteral("时间轴位置滑块没有到最右: %1")
+                            .arg(slider->property("visualPosition").toDouble())));
 }
 
 int main(int argc, char *argv[])

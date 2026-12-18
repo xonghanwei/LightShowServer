@@ -151,6 +151,15 @@ Rectangle {
         root.maxQueueTrackWidth)
     readonly property real maxTrackScroll: Math.max(0, root.trackContentWidth - root.eventViewportWidth)
 
+    // 队列底部滑块与时间轴的滑动条共用一把尺子：
+    // 滑动范围都按时间轴的可滚动范围算，两个滑块的位置与宽度才会完全一致，
+    // 拖到最右时两边同时到头。
+    readonly property real timelineScrollRange: root.timelineCard
+        ? Math.max(1, root.timelineCard.maxContentX - root.timelineCard.minContentX) : 1
+    readonly property real timelineVisibleRatio: root.timelineCard
+        ? Math.max(0.02, Math.min(1, root.timelineCard.viewportSpanMs
+                                  / Math.max(1, root.timelineCard.contentSpanMs))) : 1
+
     // 所有队列卡片共享同一个事件轨道视口位置。
     property real trackX: 0
     property bool linkingTrack: false
@@ -1031,18 +1040,18 @@ Rectangle {
                     // 否则同样的比例会落在不同的屏幕位置，两个滑块看起来对不上。
                     Layout.leftMargin: root.leftPanelWidth + 8
 
-                    size: root.trackContentWidth > 0
-                          ? Math.min(1, root.eventViewportWidth / root.trackContentWidth) : 1
+                    // 手柄宽度与位置都按时间轴的可视比例算：
+                    // 与时间轴刻度下方的滑动条完全一致，两边同时到头。
+                    size: root.timelineVisibleRatio
 
                     function syncFromView() {
-                        const target = root.maxTrackScroll > 0
-                                       ? root.trackX / root.maxTrackScroll : 0
+                        const target = root.trackX / root.timelineScrollRange
                         if (Math.abs(position - target) > 0.0001)
                             position = target
                     }
 
                     onPositionChanged: {
-                        root.setTrackX(position * root.maxTrackScroll, true)
+                        root.setTrackX(position * root.timelineScrollRange, true)
                     }
 
                     Connections {

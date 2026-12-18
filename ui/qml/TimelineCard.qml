@@ -90,6 +90,15 @@ Rectangle {
 
     // 视口右边缘在最右滚动位置对应的时刻：最后一根刻度所在的时刻。
     property double viewportEndMs: windowStartMs + contentSpanMs - viewportSpanMs
+    // 视口左边缘能移动到的最右时刻：位置滑块的量程上限用它。
+    // 与 viewportEndMs 等价，但写成「左缘」更直观——滑块的值本来就是视口左缘的时刻，
+    // 量程上限也用左缘，两者才是同一把尺子。
+    property double viewportMaxMs: {
+        const timeline = root.controller ? root.controller.timeline : null
+        if (!timeline || timeline.pixelsPerMinute <= 0)
+            return root.windowStartMs
+        return contentStartMs + root.maxContentX / timeline.pixelsPerMinute * 60000
+    }
     // 视口在可滚动范围内的比例（0 = 最左刻度，1 = 最右刻度）。
     // 队列面板底部的滑块与这里按同一比例联动，不转换事件卡片的相对时间坐标。
     readonly property real viewportRatio: {
@@ -350,10 +359,11 @@ Rectangle {
                 objectName: "timelinePositionSlider"
                 Layout.preferredWidth: 200
                 Layout.preferredHeight: 24
-                // 范围 = 视口可以移动到的时刻范围：起点是第一根刻度（00:00），终点是最后一根刻度。
+                // 范围 = 视口左缘可以移动到的时刻范围：起点是第一根刻度（00:00），
+                // 终点是视口左缘能移动到的最右时刻（与刻度下方的滑动条同一把尺子）。
                 from: Math.max(0, root.windowStartMs / 3600000)
                 to: Math.max(Math.max(0, root.windowStartMs / 3600000) + 0.001,
-                             root.viewportEndMs / 3600000)
+                             root.viewportMaxMs / 3600000)
                 enabled: to > from
                 // 拖动过程中节流：滚动会带动刻度重绘，频繁滚动容易卡顿。
                 onMoved: viewportApplyTimer.restart()
