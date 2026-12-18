@@ -222,9 +222,17 @@ Window {
                             drag.target: parent
                             drag.axis: Drag.XAndYAxis
                             enabled: root.controller && !root.controller.running
+                            /** 按下时的行位置：拖动结束后按它恢复。 */
+                            property real originY: 0
+                            onPressed: function (mouse) {
+                                dragArea.originY = parent.y
+                            }
                             onReleased: function () {
+                                // 拖动结束：卡片回到原来的行。
+                                // parent.y 是布局按顺序算出来的，必须按按下时的值恢复：
+                                // 直接置 0 会让卡片跳到第一行，原位置还留下空档。
+                                parent.y = dragArea.originY
                                 parent.x = 0
-                                parent.y = 0
                             }
                         }
                     }

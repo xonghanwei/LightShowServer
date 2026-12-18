@@ -814,6 +814,65 @@ void TestUi::eventPaletteWindowAndScrollBar()
                             .arg(scrollBar->x() + scrollBar->width())
                             .arg(flick->x() + flick->width())));
 
+    // 拖动卡片后要回到原来的行：不能跳到第一行、原位置也不能留空档。
+    {
+        auto *paletteWindow = qobject_cast<QQuickWindow *>(
+            findObject(QStringLiteral("eventPaletteWindow")));
+        QVERIFY(paletteWindow != nullptr);
+        QObject *cardRepeater = paletteWindow->findChild<QObject *>(
+            QStringLiteral("paletteCardRepeater"));
+        QVERIFY(cardRepeater != nullptr);
+        QQuickItem *card = nullptr;
+        QQuickItem *dragging = nullptr;
+        const int count = cardRepeater->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(cardRepeater, "itemAt", Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, i));
+            if (item && item->objectName().startsWith(QStringLiteral("paletteItem-")))
+                card = item;
+        }
+        QVERIFY(card != nullptr);
+        const double yBefore = card->y();
+        // 独立窗口：坐标要换算到窗口内容坐标系。
+        const QPoint start = card->mapToItem(paletteWindow->contentItem(),
+                                             QPointF(card->width() / 2.0, card->height() / 2.0)).toPoint();
+        QTest::mousePress(paletteWindow, Qt::LeftButton, Qt::NoModifier, start);
+        // 分步移动：越过拖动阈值才会进入拖动状态。
+        for (int step = 1; step <= 5; ++step) {
+            QTest::mouseMove(paletteWindow, start + QPoint(0, -140 * step / 5), 20);
+            QTest::qWait(30);
+        }
+        QTest::qWait(120);
+        // 拖动中：卡片确实跟手移动了（否则下面的归位断言是假阳性）。
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(cardRepeater, "itemAt", Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, i));
+            if (item && item->objectName() == card->objectName())
+                dragging = item;
+        }
+        QVERIFY(dragging != nullptr);
+        QVERIFY2(qAbs(dragging->y() - yBefore) > 1.0,
+                 qPrintable(QStringLiteral("拖动没有生效: %1 / %2")
+                                .arg(dragging->y()).arg(yBefore)));
+        QTest::mouseRelease(paletteWindow, Qt::LeftButton, Qt::NoModifier,
+                            start + QPoint(0, -140));
+        QTest::qWait(300);
+        QQuickItem *after = nullptr;
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(cardRepeater, "itemAt", Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, i));
+            if (item && item->objectName() == card->objectName())
+                after = item;
+        }
+        QVERIFY(after != nullptr);
+        QVERIFY2(qAbs(after->y() - yBefore) < 1.0,
+                 qPrintable(QStringLiteral("拖动后卡片没有回到原行: %1 / %2")
+                                .arg(after->y()).arg(yBefore)));
+    }
+
     // 主界面提供打开事件卡片弹窗的菜单入口。
     QVERIFY(findObject(QStringLiteral("eventPaletteMenuItem")) != nullptr);
 }
