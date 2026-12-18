@@ -251,6 +251,7 @@ QByteArray parseHexBytes(const QString &text)
 void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &typeId)
 {
     {
+        // 通用方法用固定槽位（自动分配到前 20 个里的空位）。
         QVariantMap p;
         p.insert(QStringLiteral("sequence"), pInt(0, 255, false, 0));
         p.insert(QStringLiteral("physical"), pInt(0, 255, false, 0));
@@ -263,8 +264,8 @@ void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &type
         spec.typeId = typeId;
         spec.method = QStringLiteral("artnetDmx");
         spec.displayName = QStringLiteral("ArtNet DMX 报文");
-        // 占用末尾的扩展槽位：不挤占固定方法槽与既有预留槽（21 起）。
-        spec.slot = kEventMethodSlots - 2;
+        // ArtNet 用扩展槽位（21 起）。
+        spec.slot = kFixedEventMethodSlots + 1;
         spec.params = p;
         spec.frameKind = EventFrameKind::ArtNetDmx;
         registry.registerMethod(typeId, spec);
@@ -278,7 +279,8 @@ void registerCommonMethodsFor(EventMethodRegistry &registry, const QString &type
         spec.typeId = typeId;
         spec.method = QStringLiteral("rawHex");
         spec.displayName = QStringLiteral("通用十六进制报文");
-        spec.slot = kEventMethodSlots - 1;
+        // 通用方法用固定槽位：slot 留空由注册表自动分配到前 20 个里的空位。
+        spec.slot = 0;
         spec.params = p;
         spec.frameKind = EventFrameKind::RawHex;
         registry.registerMethod(typeId, spec);

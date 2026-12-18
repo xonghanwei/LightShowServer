@@ -1605,6 +1605,9 @@ bool UiViewModel::setEventProperties(const QString &queueId, const QString &even
             payloadChanged = true;
         } else if (key == QStringLiteral("method")) {
             payload.method = value.toString();
+            // 方法槽跟着方法走：执行时按槽位找方法，槽位不改会跑成旧方法。
+            payload.methodSlot = ls::EventMethodRegistry::instance()
+                                     .slotOf(event->typeId(), payload.method);
             payloadChanged = true;
         } else if (key == QStringLiteral("methodSlot")) {
             payload.methodSlot = value.toInt();

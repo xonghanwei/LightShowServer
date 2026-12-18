@@ -666,7 +666,20 @@ void TestCore::eventMethodSlots()
     QCOMPARE(registry.findBySlot(QStringLiteral("av"), 1).method, QStringLiteral("play"));
     QCOMPARE(registry.slotOf(QStringLiteral("light"), QStringLiteral("cuePlay")), 2);
     QVERIFY(!registry.isReservedSlot(QStringLiteral("av"), 1));
-    QVERIFY(registry.isReservedSlot(QStringLiteral("av"), 21));
+    // 通用方法（rawHex）占固定槽位里的一格，ArtNet 占扩展槽位（21 起）。
+    const ls::EventMethodSpec rawSpec = registry.find(QStringLiteral("av"),
+                                                      QStringLiteral("rawHex"));
+    QVERIFY(rawSpec.isValid());
+    QVERIFY2(rawSpec.slot >= 1 && rawSpec.slot <= ls::kFixedEventMethodSlots,
+             qPrintable(QStringLiteral("rawHex 槽位: %1").arg(rawSpec.slot)));
+    const ls::EventMethodSpec artSpec = registry.find(QStringLiteral("av"),
+                                                      QStringLiteral("artnetDmx"));
+    QVERIFY(artSpec.isValid());
+    QVERIFY2(artSpec.slot > ls::kFixedEventMethodSlots,
+             qPrintable(QStringLiteral("artnetDmx 槽位: %1").arg(artSpec.slot)));
+    QVERIFY(!registry.isReservedSlot(QStringLiteral("av"), artSpec.slot));
+    // ArtNet 之后的扩展槽位仍是预留。
+    QVERIFY(registry.isReservedSlot(QStringLiteral("av"), artSpec.slot + 1));
     QVERIFY(registry.isReservedSlot(QStringLiteral("av"), 200));
 
     const ls::ControlPointTable methodPoints = registry.buildMethodPointTable(QStringLiteral("water"));
@@ -827,12 +840,18 @@ void TestCore::eventMethodSwitchOnly()
     QCOMPARE(mechanicalMethods.size(), qsizetype(200));
     QCOMPARE(mechanicalMethods.mid(0, 3),
              QStringList({QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("toggle")}));
-    QVERIFY(registry.isReservedSlot(QStringLiteral("mechanical"), 4));
+    // 第 4 格固定槽位被通用方法（rawHex）占用，不再是预留。
+    QVERIFY(!registry.isReservedSlot(QStringLiteral("mechanical"), 4));
+    QCOMPARE(registry.findBySlot(QStringLiteral("mechanical"), 4).method,
+             QStringLiteral("rawHex"));
     QCOMPARE(waterMethods.size(), qsizetype(200));
     QCOMPARE(waterMethods.mid(0, 4),
              QStringList({QStringLiteral("pumpOn"), QStringLiteral("pumpOff"),
                           QStringLiteral("valveOpen"), QStringLiteral("valveClose")}));
-    QVERIFY(registry.isReservedSlot(QStringLiteral("water"), 5));
+    // 第 5 格固定槽位被通用方法（rawHex）占用，不再是预留。
+    QVERIFY(!registry.isReservedSlot(QStringLiteral("water"), 5));
+    QCOMPARE(registry.findBySlot(QStringLiteral("water"), 5).method,
+             QStringLiteral("rawHex"));
     QVERIFY(!registry.contains(QStringLiteral("mechanical"), QStringLiteral("moveTo")));
     QVERIFY(!registry.contains(QStringLiteral("water"), QStringLiteral("setFlow")));
 

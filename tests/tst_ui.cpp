@@ -3239,6 +3239,11 @@ void TestUi::avPlaybackEventProperties()
     QVERIFY(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("params.payload")).toString()
             .isEmpty());
 
+    // 方法槽跟着方法走：改了方法，槽位同步，否则执行时仍按旧槽位跑。
+    QCOMPARE(m_viewModel->eventProperty(queueId, eventId, QStringLiteral("methodSlot")).toInt(),
+             ls::EventMethodRegistry::instance().slotOf(QStringLiteral("av.cmd.loadfile"),
+                                                       QStringLiteral("rawHex")));
+
     // ArtNet 方法：报文按 ArtDMX 组织，数据数量与数据内容同样留空。
     methodChange.insert(QStringLiteral("method"), QStringLiteral("artnetDmx"));
     QVERIFY(m_viewModel->setEventProperties(queueId, eventId, methodChange));
