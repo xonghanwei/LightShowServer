@@ -189,22 +189,26 @@ Rectangle {
             }
         }
 
-        // 表单区：启用开关 + 主机从机 + 节点与监听参数。
+        // 表单区：整份参数排成一行（卡片不够宽时自动折成两行），
+        // 按「开关+本机 / 监听 / 对端」分组；同类控件统一尺寸：
+        // 标签等宽右对齐，文本框等宽，数值框等宽。
         GridLayout {
             id: body
             objectName: "redundancyBody"
             Layout.fillWidth: true
-            columns: 7
-            columnSpacing: 6
-            rowSpacing: 4
+            // 列数随宽度变化：够宽时 12 个字段组排成一行，窄了折成两行，字段不会被裁掉。
+            columns: root.width >= 1060 ? 12 : 6
+            columnSpacing: 5
+            rowSpacing: 3
 
+            // ---- 第一组：总开关与本机身份 ----
             CheckBox {
                 id: enabledCheck
                 objectName: "redundancyEnabledCheck"
                 text: qsTr("启用热备")
                 font.pixelSize: 10
                 implicitHeight: 18
-                Layout.column: 0
+                Layout.alignment: Qt.AlignVCenter
                 // 用 checkedChanged 而不是 toggled：程序化改 checked 时它一定触发。
                 onCheckedChanged: {
                     if (root.loading)
@@ -214,12 +218,29 @@ Rectangle {
                 }
             }
 
-            // 两个单选按钮同属一个 RowLayout：互斥由 RadioButton 自动处理。
+            // 组间竖线：让「本机 / 监听 / 对端」三组一眼分得开。
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.minimumWidth: 1
+                Layout.preferredHeight: 14
+                Layout.alignment: Qt.AlignVCenter
+                color: "#D5D5D5"
+            }
+
+            // 启动角色：两个单选按钮同属一组，互斥由 RadioButton 自动处理。
             RowLayout {
-                spacing: 8
-                Layout.column: 1
-                Layout.columnSpan: 2
-                Text { text: qsTr("启动角色"); color: "#8C8C8C"; font.pixelSize: 10 }
+                spacing: 6
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("启动角色")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
                 RadioButton {
                     id: masterRadio
                     objectName: "redundancyMasterRadio"
@@ -255,140 +276,251 @@ Rectangle {
                 }
             }
 
-            Text { text: qsTr("节点"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 3 }
-            TextField {
-                id: nodeIdField
-                objectName: "redundancyNodeIdField"
-                Layout.preferredWidth: 56
-                font.pixelSize: 10
-                implicitHeight: 18
-                padding: 2
-                selectByMouse: true
-                Layout.column: 4
-                onTextChanged: root.nodeIdValue = text
-                // onTextEdited 只在用户输入时触发：程序化回填不会误提交。
-                onTextEdited: root.apply()
-            }
-
-            Text { text: qsTr("优先级"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 5 }
-            SpinBox {
-                id: prioritySpin
-                objectName: "redundancyPrioritySpin"
-                Layout.preferredWidth: 66
-                font.pixelSize: 10
-                from: 1
-                to: 99
-                editable: true
-                implicitHeight: 18
-                Layout.column: 6
-                // 用 onValueModified：只有用户真的改了数值才提交，
-                // 程序化回填与组件初始化不会误写配置文件。
-                onValueModified: {
-                    root.priorityValue = value
-                    root.apply()
+            // 节点标识：与对端区分是第几台机器。
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("节点")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                TextField {
+                    id: nodeIdField
+                    objectName: "redundancyNodeIdField"
+                    Layout.preferredWidth: 84
+                    Layout.minimumWidth: 34
+                    font.pixelSize: 10
+                    implicitHeight: 18
+                    padding: 2
+                    selectByMouse: true
+                    onTextChanged: root.nodeIdValue = text
+                    // onTextEdited 只在用户输入时触发：程序化回填不会误提交。
+                    onTextEdited: root.apply()
                 }
             }
 
-            Text { text: qsTr("监听 IP"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 0; Layout.row: 1 }
-            TextField {
-                id: listenIpField
-                objectName: "redundancyListenIpField"
-                Layout.preferredWidth: 110
-                font.pixelSize: 10
-                implicitHeight: 18
-                padding: 2
-                selectByMouse: true
-                Layout.column: 1
-                Layout.columnSpan: 2
-                Layout.row: 1
-                // IP 要等输入完成才提交：边打边提交会把半截地址当成非法地址。
-                onTextChanged: root.listenIpValue = text
-                onTextEdited: root.apply()
-            }
-
-            Text { text: qsTr("端口"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 3; Layout.row: 1 }
-            SpinBox {
-                id: listenPortSpin
-                objectName: "redundancyListenPortSpin"
-                Layout.preferredWidth: 76
-                font.pixelSize: 10
-                from: 1
-                to: 65535
-                editable: true
-                implicitHeight: 18
-                Layout.column: 4
-                Layout.row: 1
-                onValueModified: {
-                    root.listenPortValue = value
-                    root.apply()
+            // 优先级：数值大的优先当主机。
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("优先级")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                SpinBox {
+                    id: prioritySpin
+                    objectName: "redundancyPrioritySpin"
+                    Layout.preferredWidth: 68
+                    Layout.minimumWidth: 52
+                    font.pixelSize: 10
+                    from: 1
+                    to: 99
+                    editable: true
+                    implicitHeight: 18
+                    // 数值直接显示原值：不要千分位逗号（19,010 看着像别的数）。
+                    textFromValue: function(value, locale) { return String(value) }
+                    // 用 onValueModified：只有用户真的改了数值才提交，
+                    // 程序化回填与组件初始化不会误写配置文件。
+                    onValueModified: {
+                        root.priorityValue = value
+                        root.apply()
+                    }
                 }
             }
 
-            Text { text: qsTr("对端 IP"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 5; Layout.row: 1 }
-            TextField {
-                id: peerIpField
-                objectName: "redundancyPeerIpField"
-                Layout.preferredWidth: 110
-                font.pixelSize: 10
-                implicitHeight: 18
-                padding: 2
-                selectByMouse: true
-                Layout.column: 6
-                Layout.row: 1
-                onTextChanged: root.peerIpValue = text
-                onTextEdited: root.apply()
+            // ---- 第二组：本机监听 ----
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.minimumWidth: 1
+                Layout.preferredHeight: 14
+                Layout.alignment: Qt.AlignVCenter
+                color: "#D5D5D5"
             }
 
-            Text { text: qsTr("端口"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 0; Layout.row: 2 }
-            SpinBox {
-                id: peerPortSpin
-                objectName: "redundancyPeerPortSpin"
-                Layout.preferredWidth: 76
-                font.pixelSize: 10
-                from: 1
-                to: 65535
-                editable: true
-                implicitHeight: 18
-                Layout.column: 1
-                Layout.row: 2
-                onValueModified: {
-                    root.peerPortValue = value
-                    root.apply()
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("监听 IP")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                TextField {
+                    id: listenIpField
+                    objectName: "redundancyListenIpField"
+                    Layout.preferredWidth: 84
+                    Layout.minimumWidth: 34
+                    font.pixelSize: 10
+                    implicitHeight: 18
+                    padding: 2
+                    selectByMouse: true
+                    // IP 要等输入完成才提交：边打边提交会把半截地址当成非法地址。
+                    onTextChanged: root.listenIpValue = text
+                    onTextEdited: root.apply()
                 }
             }
 
-            Text { text: qsTr("失联判定"); color: "#8C8C8C"; font.pixelSize: 10; Layout.column: 2; Layout.row: 2 }
-            SpinBox {
-                id: lostThresholdSpin
-                objectName: "redundancyLostThresholdSpin"
-                Layout.preferredWidth: 60
-                font.pixelSize: 10
-                from: 1
-                to: 600
-                editable: true
-                implicitHeight: 18
-                Layout.column: 3
-                Layout.row: 2
-                // 单位是秒：连续收不到这么多次心跳即判定主机失联。
-                onValueModified: {
-                    root.lostThresholdValue = value
-                    root.apply()
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("端口")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                SpinBox {
+                    id: listenPortSpin
+                    objectName: "redundancyListenPortSpin"
+                    Layout.preferredWidth: 68
+                    Layout.minimumWidth: 52
+                    font.pixelSize: 10
+                    from: 1
+                    to: 65535
+                    editable: true
+                    implicitHeight: 18
+                    textFromValue: function(value, locale) { return String(value) }
+                    onValueModified: {
+                        root.listenPortValue = value
+                        root.apply()
+                    }
                 }
             }
 
-            Text {
-                objectName: "redundancyConfigPathText"
-                text: root.controller
-                      ? qsTr("配置文件: ") + root.controller.redundancyConfigPath()
-                      : ""
-                color: "#8C8C8C"
-                font.pixelSize: 10
-                elide: Text.ElideMiddle
-                Layout.column: 4
-                Layout.columnSpan: 3
-                Layout.row: 2
-                Layout.fillWidth: true
+            // ---- 第三组：对端 ----
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.minimumWidth: 1
+                Layout.preferredHeight: 14
+                Layout.alignment: Qt.AlignVCenter
+                color: "#D5D5D5"
             }
+
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("对端 IP")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                TextField {
+                    id: peerIpField
+                    objectName: "redundancyPeerIpField"
+                    Layout.preferredWidth: 84
+                    Layout.minimumWidth: 34
+                    font.pixelSize: 10
+                    implicitHeight: 18
+                    padding: 2
+                    selectByMouse: true
+                    onTextChanged: root.peerIpValue = text
+                    onTextEdited: root.apply()
+                }
+            }
+
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("端口")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                SpinBox {
+                    id: peerPortSpin
+                    objectName: "redundancyPeerPortSpin"
+                    Layout.preferredWidth: 68
+                    Layout.minimumWidth: 52
+                    font.pixelSize: 10
+                    from: 1
+                    to: 65535
+                    editable: true
+                    implicitHeight: 18
+                    textFromValue: function(value, locale) { return String(value) }
+                    onValueModified: {
+                        root.peerPortValue = value
+                        root.apply()
+                    }
+                }
+            }
+
+            // 失联判定：连续收不到这么多次心跳即判定主机失联（心跳每秒一次）。
+            RowLayout {
+                spacing: 3
+                Layout.alignment: Qt.AlignVCenter
+                Text {
+                    text: qsTr("失联判定")
+                    color: "#8C8C8C"
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    Layout.preferredWidth: 40
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                SpinBox {
+                    id: lostThresholdSpin
+                    objectName: "redundancyLostThresholdSpin"
+                    Layout.preferredWidth: 68
+                    Layout.minimumWidth: 52
+                    font.pixelSize: 10
+                    from: 1
+                    to: 600
+                    editable: true
+                    implicitHeight: 18
+                    textFromValue: function(value, locale) { return String(value) }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("连续收不到这么多次心跳（每秒一次）即判定主机失联")
+                    onValueModified: {
+                        root.lostThresholdValue = value
+                        root.apply()
+                    }
+                }
+            }
+        }
+
+        // 配置文件路径：单独一行（路径很长，挤进表单会把字段压扁）。
+        Text {
+            objectName: "redundancyConfigPathText"
+            text: root.controller
+                  ? qsTr("配置文件: ") + root.controller.redundancyConfigPath()
+                  : ""
+            color: "#8C8C8C"
+            font.pixelSize: 10
+            elide: Text.ElideMiddle
+            Layout.fillWidth: true
         }
     }
 }
